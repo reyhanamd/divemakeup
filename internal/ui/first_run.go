@@ -73,9 +73,9 @@ func renderHelpModeChoice(state *OnboardingUIState, lang Language) {
 		if state.FullAutoSaved.Get() && mode == HelpModeOperate && selected == HelpModeOperate {
 			body = firstRunLabel(lang, "floor_full_body")
 		}
-		bg, border := tokSurface, tokBorder
+		bg, border := osFill, osLine
 		if active {
-			bg, border = tokAccentSoft, tokAccent
+			bg, border = tokAccentSoft, osIce
 		}
 		ui.Column().Style(
 			s.Grow(1), s.Basis(0), s.MinWidth(0),
@@ -204,6 +204,9 @@ func renderAINotConnectedCard(state *QuickInputState, rad RadiusSpec) {
 		s.Radius(rad.Card),
 		s.Padding(s.Pad(10, 12)),
 		s.Gap(6),
+		s.Background(osSurfaceTop),
+		s.BorderWidth(1),
+		s.BorderColor(osLine),
 	).Material(glacierGlassMaterial(false)).Children(func() {
 		ui.Text(firstRunLabel(lang, "no_ai_title")).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(tokInkPrimary))
 		ui.Text(firstRunLabel(lang, "no_ai_body")).Style(s.FontSize(CaptionFontSize), s.TextColor(tokInkSecondary))

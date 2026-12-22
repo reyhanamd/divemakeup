@@ -86,35 +86,33 @@ func TestFirstRun_OnboardingAsksOnlyForNeededPermissions(t *testing.T) {
 	mygoui.TakeTurn(t)
 	st := NewOnboardingUIState(mygoui.NewSignal(LangEN), control.DefaultOnboardingState(),
 		control.PermissionSnapshot{ScreenRecording: "granted", Microphone: "granted"})
+	st.osOverride = "darwin"
 	st.ShowExecPermRows = true
 	if st.HelpMode.Get() != HelpModeOperate {
 		t.Fatalf("operate must be preselected on direct builds, got %q", st.HelpMode.Get())
 	}
-	tt := mygoui.NewTester(func() { RenderOnboarding(st) }, 720, 620)
+	tt := mygoui.NewTester(func() { RenderOnboarding(st) }, osSetupWidth, osSetupHeight)
 	defer tt.Close()
 	tt.Frame()
 
-	acc, mon := v076For(LangEN).AccessAccessibilityLabel, v076For(LangEN).AccessInputMonLabel
+	// Opensky 0.9.9 Access step renders exact 2 plain-human rows: "Click and type" + "See your screen".
+	oc := openskyCopyFor(LangEN, "darwin")
 	st.Step.Set(control.OnboardingStepPermissions)
-	st.ExecPermNeeded.Set("input_monitoring")
+	st.ScreenPermStatus.Set("not_determined")
+	st.AccessPermStatus.Set("not_determined")
 	tt.Frame()
-	if !tt.HasText(acc) || !tt.HasText(mon) || tt.HasText(copyFor(LangEN).OnbPermBody) {
-		t.Fatalf("preselected operate must list control permissions and drop the read-only promise: %v", tt.Texts())
+	if !tt.HasText(oc.AccessClickTitle) || !tt.HasText(oc.AccessScreenTitle) {
+		t.Fatalf("expected 2-row Opensky Access sheet (%q, %q), got: %v", oc.AccessClickTitle, oc.AccessScreenTitle, tt.Texts())
 	}
-	// Only Input Monitoring was reported missing; Accessibility must not be claimed as granted.
-	if !tt.HasText(firstRunLabel(LangEN, "perm_exec_unconfirmed")) || !tt.HasText(v070For(LangEN).QSAccessNotEnabled) {
-		t.Fatalf("unexpected permission states: %v", tt.Texts())
+	if !tt.HasText(oc.AccessOpenBtn) || !tt.HasText(oc.NotNow) {
+		t.Fatalf("expected Open System Settings + Not now controls: %v", tt.Texts())
 	}
-
-	st.Step.Set(control.OnboardingStepWelcome)
+	// When both permissions are granted, Access switches to completion state with Continue.
+	st.ScreenPermStatus.Set("granted")
+	st.AccessPermStatus.Set("granted")
 	tt.Frame()
-	if err := tt.Click(firstRunLabel(LangEN, "help_guide_title")); err != nil {
-		t.Fatal(err)
-	}
-	st.Step.Set(control.OnboardingStepPermissions)
-	tt.Frame()
-	if tt.HasText(acc) || tt.HasText(mon) || !tt.HasText(copyFor(LangEN).OnbPermBody) {
-		t.Fatalf("guide-only must hide control permissions and restore read-only copy: %v", tt.Texts())
+	if !tt.HasText(oc.AccessDoneTitle) || !tt.HasText(oc.Continue) {
+		t.Fatalf("expected granted Access sheet (%q + %q), got: %v", oc.AccessDoneTitle, oc.Continue, tt.Texts())
 	}
 }
 
@@ -321,7 +319,9 @@ func TestFirstRun_HelpModeCardFullAutoAndRetryRace(t *testing.T) {
 		control.PermissionSnapshot{ScreenRecording: "granted", Microphone: "granted"})
 	st.FullAutoSaved.Set(true)
 	st.HelpMode.Set(HelpModeOperate)
-	tt := mygoui.NewTester(func() { RenderOnboarding(st) }, 720, 620)
+	tt := mygoui.NewTester(func() {
+		mygoui.Dynamic(func() { renderHelpModeChoice(st, LangEN) })
+	}, 620, 260)
 	defer tt.Close()
 	tt.Frame()
 	if !tt.HasText(firstRunLabel(LangEN, "floor_full_body")) {

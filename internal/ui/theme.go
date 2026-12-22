@@ -16,54 +16,53 @@ const (
 	// MinBodyFontSize is the minimum acceptable body font size for readability.
 	MinBodyFontSize float32 = 13
 	// CaptionFontSize is the baseline font size for muted captions and status pills
-	// across theme.go and v0.7.0 surfaces; legacy dense panels migrate incrementally
-	// (and styleKeycap intentionally remains 12 as the micro-keycap exception).
+	// across theme.go and all Opensky Night-Blue surfaces (strictly >= 13px everywhere).
 	CaptionFontSize float32 = 13
 )
 
-// RadiusSpec defines platform-adaptive corner radii (in DIPs) for native OS visual fidelity.
+// RadiusSpec defines platform-adaptive corner radii (in DIPs) matching Opensky tokens.json.
 type RadiusSpec struct {
 	Window  float32
 	Bar     float32
 	Card    float32
+	Tile    float32
+	Control float32
+	Small   float32
 	Pill    float32
 	Button  float32
 	Segment float32
 	Input   float32
 }
 
-// RadiusSpecForOS returns platform-appropriate corner radii for macOS, Windows, or Linux/other.
+// RadiusSpecForOS returns platform-appropriate corner radii:
+// macOS uses rounded glass geometry; both Windows and Linux share Opensky's .win radii.
 func RadiusSpecForOS(goos string) RadiusSpec {
 	switch goos {
 	case "darwin":
 		return RadiusSpec{
 			Window:  24,
 			Bar:     22,
-			Card:    16,
+			Card:    20,
+			Tile:    14,
+			Control: 10,
+			Small:   6,
 			Pill:    999,
 			Button:  999,
-			Segment: 10,
-			Input:   12,
+			Segment: 6,
+			Input:   14,
 		}
-	case "windows":
+	default: // "windows", "linux", and other desktop targets share Opensky .win radii
 		return RadiusSpec{
 			Window:  8,
 			Bar:     12,
 			Card:    8,
-			Pill:    6,
-			Button:  6,
-			Segment: 6,
-			Input:   6,
-		}
-	default:
-		return RadiusSpec{
-			Window:  14,
-			Bar:     16,
-			Card:    12,
-			Pill:    999,
+			Tile:    8,
+			Control: 6,
+			Small:   4,
+			Pill:    8,
 			Button:  8,
-			Segment: 8,
-			Input:   10,
+			Segment: 4,
+			Input:   8,
 		}
 	}
 }
@@ -138,62 +137,40 @@ func NormalizeThemeMode(raw string) ThemeMode {
 	}
 }
 
-// GlacierLightTheme returns Dive Makeup's flagship luminous ceramic light theme.
+// GlacierLightTheme returns the constant Opensky Night-Blue theme (light OS mode keeps Night-Blue).
 func GlacierLightTheme() *ui.Theme {
-	t := ui.LightTheme()
-	t.Dark = false
-	t.Background = s.Hex("#F5F8FC")
-	t.Surface = s.Hex("#FFFFFF")
-	t.SurfaceHover = s.Hex("#F2F6FC")
-	t.SurfacePressed = s.Hex("#E7EEF8")
-	t.Border = s.Hex("#E1E8F2")
-	t.BorderStrong = s.Hex("#C3D2E5")
-	t.Text = s.Hex("#0E1A33")
-	t.TextMuted = s.Hex("#52627A")
-	t.Accent = s.Hex("#2563EB")
-	t.AccentHover = s.Hex("#1D4ED8")
-	t.AccentPressed = s.Hex("#1E40AF")
-	t.AccentText = s.Hex("#FFFFFF")
-	t.InactiveAccent = s.Hex("#64748B")
-	t.Danger = s.Hex("#B91C1C")
-	t.Warning = s.Hex("#92400E")
-	t.Success = s.Hex("#047857")
-	t.Selection = s.RGBA(37, 99, 235, 0.18)
-	t.Focus = s.Hex("#3B82F6")
-	t.FocusRingWidth = 2
-	t.FocusRingOffset = 2
-	t.Scrollbar = s.RGBA(82, 98, 122, 0.30)
-	t.ScrollbarWidth = 6
-	t.Radius = 10
-	t.FontSize = 14
-	return t
+	return nightBlueTheme()
 }
 
-// GlacierDarkTheme returns the optional deep glacier slate theme for users who opt into dark mode.
+// GlacierDarkTheme returns the constant Opensky Night-Blue theme (dark OS mode keeps Night-Blue).
 func GlacierDarkTheme() *ui.Theme {
+	return nightBlueTheme()
+}
+
+func nightBlueTheme() *ui.Theme {
 	t := ui.DarkTheme()
 	t.Dark = true
-	t.Background = s.Hex("#0D1424")
-	t.Surface = s.Hex("#152036")
-	t.SurfaceHover = s.Hex("#1C2A45")
-	t.SurfacePressed = s.Hex("#243556")
-	t.Border = s.Hex("#22314C")
-	t.BorderStrong = s.Hex("#34486B")
-	t.Text = s.Hex("#F3F6FB")
-	t.TextMuted = s.Hex("#9AA9C0")
-	t.Accent = s.Hex("#60A5FA")
-	t.AccentHover = s.Hex("#3B82F6")
-	t.AccentPressed = s.Hex("#2563EB")
-	t.AccentText = s.Hex("#0D1424")
-	t.InactiveAccent = s.Hex("#64748B")
-	t.Danger = s.Hex("#F87171")
-	t.Warning = s.Hex("#FBBF24")
-	t.Success = s.Hex("#34D399")
-	t.Selection = s.RGBA(56, 189, 248, 0.28)
-	t.Focus = s.Hex("#38BDF8")
+	t.Background = osSurfaceBottomOpaque
+	t.Surface = osSurfaceSolid
+	t.SurfaceHover = osSurfaceHoverOpaque
+	t.SurfacePressed = osSurfaceTopOpaque
+	t.Border = osLine
+	t.BorderStrong = osOutline
+	t.Text = osText
+	t.TextMuted = osText2
+	t.Accent = osAccent
+	t.AccentHover = osSky
+	t.AccentPressed = osRGBA(0x12, 0x52, 0xc2, 0xff)
+	t.AccentText = osText
+	t.InactiveAccent = osOff
+	t.Danger = osStop
+	t.Warning = osWarn
+	t.Success = osOK
+	t.Selection = osRGBA(0x26, 0x8b, 0xff, 0x48)
+	t.Focus = osIce
 	t.FocusRingWidth = 2
-	t.FocusRingOffset = 1
-	t.Scrollbar = s.RGBA(148, 163, 184, 0.32)
+	t.FocusRingOffset = 3
+	t.Scrollbar = osRGBA(0xd3, 0xe3, 0xfa, 0x4a)
 	t.ScrollbarWidth = 6
 	t.Radius = 10
 	t.FontSize = 14
@@ -222,45 +199,45 @@ func applyGlacierTheme(ctx *ui.Context, mode ThemeMode, transparent bool) {
 	}
 }
 
-// Semantic adaptive colors resolved dynamically against active Light/Dark theme.
+// Semantic Night-Blue colors held constant across BOTH light and dark OS modes (Opensky tokens.json).
 var (
-	tokCanvas         = s.LightDark(s.Hex("#F5F8FC"), s.Hex("#0D1424"))
-	tokSidebar        = s.LightDark(s.Hex("#EEF3FA"), s.Hex("#101A2D"))
-	tokSurface        = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#152036"))
-	tokSurfaceSubtle  = s.LightDark(s.Hex("#F3F6FB"), s.Hex("#1A263E"))
-	tokSurfaceHover   = s.LightDark(s.Hex("#EAF0F9"), s.Hex("#22304C"))
-	tokBorder         = s.LightDark(s.Hex("#E1E8F2"), s.Hex("#22314C"))
-	tokBorderDivider  = s.LightDark(s.Hex("#EDF1F7"), s.Hex("#1C2943"))
-	tokInkPrimary     = s.LightDark(s.Hex("#0E1A33"), s.Hex("#F3F6FB"))
-	tokInkSecondary   = s.LightDark(s.Hex("#46566E"), s.Hex("#C5D0E0"))
-	tokInkMuted       = s.LightDark(s.Hex("#52627A"), s.Hex("#9AA9C0"))
-	tokAccent         = s.LightDark(s.Hex("#2563EB"), s.Hex("#60A5FA"))
-	tokAccentStrong   = s.LightDark(s.Hex("#1D4ED8"), s.Hex("#93C5FD"))
-	tokAccentSoft     = s.LightDark(s.Hex("#EAF1FE"), s.RGBA(96, 165, 250, 0.16))
-	tokAccentInk      = s.LightDark(s.Hex("#1D4ED8"), s.Hex("#93C5FD"))
-	tokStatusOKBg     = s.LightDark(s.Hex("#ECFDF5"), s.RGBA(16, 185, 129, 0.16))
-	tokStatusOKFg     = s.LightDark(s.Hex("#047857"), s.Hex("#34D399"))
-	tokStatusWarnBg   = s.LightDark(s.Hex("#FFFBEB"), s.RGBA(245, 158, 11, 0.16))
-	tokStatusWarnFg   = s.LightDark(s.Hex("#92400E"), s.Hex("#FBBF24"))
-	tokStatusDangerBg = s.LightDark(s.Hex("#FEF2F2"), s.RGBA(239, 68, 68, 0.16))
-	tokStatusDangerFg = s.LightDark(s.Hex("#B91C1C"), s.Hex("#F87171"))
-	tokGlassSurface   = s.LightDark(s.RGBA(252, 254, 255, 0.92), s.RGBA(17, 25, 40, 0.88))
-	tokGlassTint      = s.LightDark(s.RGBA(255, 255, 255, 0.88), s.RGBA(15, 23, 42, 0.78))
-	tokGlassRim       = s.LightDark(s.RGBA(255, 255, 255, 0.96), s.RGBA(148, 163, 184, 0.24))
-	tokGlassOuterRim  = s.LightDark(s.RGBA(148, 163, 184, 0.28), s.RGBA(56, 189, 248, 0.28))
+	tokCanvas         = s.LightDark(osSurfaceBottomOpaque, osSurfaceBottomOpaque)
+	tokSidebar        = s.LightDark(osSurfaceSidebar, osSurfaceSidebar)
+	tokSurface        = s.LightDark(osSurfaceSolid, osSurfaceSolid)
+	tokSurfaceSubtle  = s.LightDark(osSurfaceTopOpaque, osSurfaceTopOpaque)
+	tokSurfaceHover   = s.LightDark(osSurfaceHoverOpaque, osSurfaceHoverOpaque)
+	tokBorder         = s.LightDark(osLine, osLine)
+	tokBorderDivider  = s.LightDark(osLine, osLine)
+	tokInkPrimary     = s.LightDark(osText, osText)
+	tokInkSecondary   = s.LightDark(osText2, osText2)
+	tokInkMuted       = s.LightDark(osText3, osText3)
+	tokAccent         = s.LightDark(osAccent, osAccent)
+	tokAccentStrong   = s.LightDark(osSky, osSky)
+	tokAccentSoft     = s.LightDark(osRGBA(0x17, 0x63, 0xe6, 0x38), osRGBA(0x17, 0x63, 0xe6, 0x38))
+	tokAccentInk      = s.LightDark(osIce, osIce)
+	tokStatusOKBg     = s.LightDark(osRGBA(0x4f, 0xe0, 0xb0, 0x24), osRGBA(0x4f, 0xe0, 0xb0, 0x24))
+	tokStatusOKFg     = s.LightDark(osOK, osOK)
+	tokStatusWarnBg   = s.LightDark(osRGBA(0xff, 0xc8, 0x61, 0x24), osRGBA(0xff, 0xc8, 0x61, 0x24))
+	tokStatusWarnFg   = s.LightDark(osWarn, osWarn)
+	tokStatusDangerBg = s.LightDark(osRGBA(0xff, 0x8d, 0x85, 0x24), osRGBA(0xff, 0x8d, 0x85, 0x24))
+	tokStatusDangerFg = s.LightDark(osStop, osStop)
+	tokGlassSurface   = s.LightDark(osSurfaceTop, osSurfaceTop)
+	tokGlassTint      = s.LightDark(osSurfaceBottom, osSurfaceBottom)
+	tokGlassRim       = s.LightDark(osLine, osLine)
+	tokGlassOuterRim  = s.LightDark(osRGBA(0xff, 0xff, 0xff, 0x26), osRGBA(0xff, 0xff, 0xff, 0x26))
 )
 
 // Package-level gradients (created once per MyGo ui.Gradient identity recommendation).
 var (
 	gradPrimaryPill = &ui.LinearGradient{
-		From:  s.Hex("#3B82F6"),
-		To:    s.Hex("#2563EB"),
+		From:  osRGBA(0x1f, 0x72, 0xf2, 0xff),
+		To:    osAccent,
 		Angle: 180,
 		Oklab: true,
 	}
 	gradPrimaryPillHover = &ui.LinearGradient{
-		From:  s.Hex("#2563EB"),
-		To:    s.Hex("#1D4ED8"),
+		From:  osSky,
+		To:    osAccent,
 		Angle: 180,
 		Oklab: true,
 	}
@@ -389,15 +366,15 @@ var (
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Radius(999),
-		s.Background(tokSurface),
+		s.Background(osFill),
 		s.BorderWidth(1),
-		s.BorderColor(tokBorder),
-		s.TextColor(tokInkPrimary),
+		s.BorderColor(osLine),
+		s.TextColor(osText),
 		s.FontSize(14),
 		s.FontWeight(s.Medium),
 		s.Cursor(s.CursorPointer),
 		motionState,
-		s.Hover(s.Background(tokSurfaceHover), s.BorderColor(s.LightDark(s.Hex("#C3D2E5"), s.Hex("#34486B")))),
+		s.Hover(s.Background(osFillHover), s.BorderColor(osOutline)),
 		s.Pressed(s.Scale(0.97)),
 	)
 	styleDangerPillBtn = s.Of(
@@ -408,7 +385,7 @@ var (
 		s.Radius(999),
 		s.Background(tokStatusDangerBg),
 		s.BorderWidth(1),
-		s.BorderColor(s.LightDark(s.Hex("#FECACA"), s.RGBA(248, 113, 113, 0.35))),
+		s.BorderColor(osRGBA(0xff, 0x8d, 0x85, 0x60)),
 		s.TextColor(tokStatusDangerFg),
 		s.FontSize(14),
 		s.FontWeight(s.Semibold),
@@ -421,12 +398,12 @@ var (
 		s.Padding(s.Pad(7, 10)),
 		s.Radius(8),
 		s.Background(s.Transparent),
-		s.TextColor(tokInkMuted),
+		s.TextColor(tokInkSecondary),
 		s.FontSize(14),
 		s.FontWeight(s.Medium),
 		s.Cursor(s.CursorPointer),
 		motionState,
-		s.Hover(s.TextColor(tokInkPrimary), s.Background(tokSurfaceHover)),
+		s.Hover(s.TextColor(tokInkPrimary), s.Background(osFill)),
 	)
 	styleIconCircleBtn = s.Of(
 		s.Width(36),
@@ -434,32 +411,41 @@ var (
 		s.Radius(999),
 		s.Align(s.Center),
 		s.Justify(s.Center),
-		s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.70), s.RGBA(30, 41, 59, 0.70))),
+		s.Background(osFill),
 		s.BorderWidth(1),
-		s.BorderColor(s.LightDark(s.RGBA(14, 26, 51, 0.08), s.RGBA(148, 163, 184, 0.18))),
-		s.TextColor(tokInkSecondary),
+		s.BorderColor(osLine),
+		s.TextColor(osText),
 		s.Cursor(s.CursorPointer),
 		motionState,
-		s.Hover(s.Background(tokSurface), s.TextColor(tokInkPrimary)),
+		s.Hover(s.Background(osFillHover), s.TextColor(osText)),
 		s.Pressed(s.Scale(0.94)),
 	)
 	styleKeycap = s.Of(
-		s.Padding(s.Pad(4, 9)),
+		s.Padding(s.Pad(4, 10)),
 		s.Radius(7),
-		s.Background(tokSurface),
-		s.BorderWidth(1, 1, 2, 1),
-		s.BorderColor(tokBorder),
-		s.TextColor(tokInkSecondary),
-		s.FontSize(12),
-		s.FontWeight(s.Medium),
+		s.Background(osKeyFace),
+		s.BorderWidth(1, 1, 3, 1),
+		s.BorderColor(osKeySide),
+		s.TextColor(osOnLight),
+		s.FontSize(MinBodyFontSize),
+		s.FontWeight(s.Semibold),
 	)
 )
 
-// glacierGlassMaterial returns Dive Makeup's GPU Liquid Glass material with subtle interactive rim lighting.
+// glacierGlassMaterial returns Dive Makeup's GPU Night-Blue Glass material.
 func glacierGlassMaterial(interactive bool) glass.Glass {
+	return glacierGlassMaterialRT(interactive, false)
+}
+
+// glacierGlassMaterialRT returns solid #1a2a4d surface-solid when reduceTransparency is enabled.
+func glacierGlassMaterialRT(interactive, reduceTransparency bool) glass.Glass {
+	tint := tokGlassTint
+	if reduceTransparency {
+		tint = osSurfaceSolid
+	}
 	return glass.Glass{
 		Style:       glass.Regular,
-		Tint:        tokGlassTint,
+		Tint:        tint,
 		Interactive: interactive,
 	}
 }
@@ -597,7 +583,7 @@ func renderFluentTile(name string) {
 	ui.Box().Style(
 		s.Width(40), s.Height(40), s.Radius(12), s.NoShrink(true),
 		s.Align(s.Center), s.Justify(s.Center),
-		s.Background(s.LightDark(s.Hex("#EEF4FD"), s.Hex("#1A263E"))),
+		s.Background(osFill),
 	).Children(func() {
 		renderNavIcon(name, 26)
 	})
@@ -608,7 +594,7 @@ func renderFluentTileCompact(name string) {
 	ui.Box().Style(
 		s.Width(32), s.Height(32), s.Radius(10), s.NoShrink(true),
 		s.Align(s.Center), s.Justify(s.Center),
-		s.Background(s.LightDark(s.Hex("#EEF4FD"), s.Hex("#1A263E"))),
+		s.Background(osFill),
 	).Children(func() {
 		renderNavIcon(name, 20)
 	})

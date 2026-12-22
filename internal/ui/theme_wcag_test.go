@@ -258,32 +258,67 @@ func TestDesignTokensWCAGContrastAndMinFontSize(t *testing.T) {
 		})
 	}
 
+	// Verify all 14 exact Opensky v0.9.9 tokens.json contrast pairs.
+	for _, pair := range openskyContrastPairs() {
+		fg := pair.Fg
+		bg := pair.Bg
+		if bg.A < 255 {
+			// Surface-top / surface-bottom are 97-98% opaque; composite against dark backdrop for honest floor.
+			bg = alphaCompositeOver(bg, worstDark)
+		}
+		ratio := wcagContrastRatio(fg, bg)
+		t.Logf("opensky[%s]: %.2f:1 (want >= %.1f:1)", pair.Name, ratio, pair.MinRat)
+		if ratio < pair.MinRat {
+			t.Errorf("Opensky tokens.json contrast failure for %s: got %.2f:1, want >= %.1f:1", pair.Name, ratio, pair.MinRat)
+		}
+		// Also verify translucent surface pairs over worst-case white wallpaper.
+		if pair.Bg.A < 255 {
+			bgW := alphaCompositeOver(pair.Bg, worstWhite)
+			ratioW := wcagContrastRatio(fg, bgW)
+			t.Logf("opensky[%s over white]: %.2f:1 (want >= %.1f:1)", pair.Name, ratioW, pair.MinRat)
+			if ratioW < pair.MinRat {
+				t.Errorf("Opensky tokens.json contrast over white failure for %s: got %.2f:1, want >= %.1f:1", pair.Name, ratioW, pair.MinRat)
+			}
+		}
+	}
+
+	// Verify Opensky Night-Blue polarity stays constant across light and dark modes.
+	if lightTheme.Background != darkTheme.Background || lightTheme.Surface != darkTheme.Surface || lightTheme.Text != darkTheme.Text {
+		t.Fatalf("Opensky Night-Blue theme must stay constant across light & dark modes")
+	}
+
+	// Minimum readable font size assertions (zero <13px text anywhere, including keycaps).
 	if MinBodyFontSize < 13 {
 		t.Errorf("MinBodyFontSize=%.1f, want >= 13", MinBodyFontSize)
 	}
 	if CaptionFontSize < 13 {
 		t.Errorf("CaptionFontSize=%.1f, want >= 13", CaptionFontSize)
 	}
+	if got := s.Resolve(styleKeycap).FontSize(); got < 13 {
+		t.Errorf("styleKeycap FontSize=%.1f, want >= 13", got)
+	}
 
-	// Verify platform-adaptive radii specs are distinct and valid.
+	// Verify platform-adaptive Opensky radii: macOS vs shared .win for BOTH Windows and Linux.
 	mac := RadiusSpecForOS("darwin")
 	win := RadiusSpecForOS("windows")
 	lin := RadiusSpecForOS("linux")
 
-	if mac == win || win == lin || mac == lin {
-		t.Fatalf("platform RadiusSpecs must be distinct: darwin=%+v windows=%+v linux=%+v", mac, win, lin)
+	if mac == win || mac == lin {
+		t.Fatalf("macOS RadiusSpec must differ from Windows/Linux .win: darwin=%+v windows=%+v linux=%+v", mac, win, lin)
 	}
-	wantMac := RadiusSpec{Window: 24, Bar: 22, Card: 16, Pill: 999, Button: 999, Segment: 10, Input: 12}
-	wantWin := RadiusSpec{Window: 8, Bar: 12, Card: 8, Pill: 6, Button: 6, Segment: 6, Input: 6}
-	wantLin := RadiusSpec{Window: 14, Bar: 16, Card: 12, Pill: 999, Button: 8, Segment: 8, Input: 10}
+	if win != lin {
+		t.Fatalf("Windows and Linux must share Opensky .win RadiusSpec: windows=%+v linux=%+v", win, lin)
+	}
+	wantMac := RadiusSpec{Window: 24, Bar: 22, Card: 20, Tile: 14, Control: 10, Small: 6, Pill: 999, Button: 999, Segment: 6, Input: 14}
+	wantWin := RadiusSpec{Window: 8, Bar: 12, Card: 8, Tile: 8, Control: 6, Small: 4, Pill: 8, Button: 8, Segment: 4, Input: 8}
 	if mac != wantMac {
 		t.Errorf("darwin RadiusSpec=%+v, want %+v", mac, wantMac)
 	}
 	if win != wantWin {
 		t.Errorf("windows RadiusSpec=%+v, want %+v", win, wantWin)
 	}
-	if lin != wantLin {
-		t.Errorf("linux RadiusSpec=%+v, want %+v", lin, wantLin)
+	if lin != wantWin {
+		t.Errorf("linux RadiusSpec=%+v, want %+v", lin, wantWin)
 	}
 
 	active := RadiusSpecForOS(runtime.GOOS)
