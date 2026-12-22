@@ -123,18 +123,33 @@ type ApprovalChallengePayload struct {
 	Lang                 string               `json:"lang,omitempty"`
 	CurrentSafetyMode    string               `json:"current_safety_mode,omitempty"`
 	ExpiresAtUnix        int64                `json:"expires_at_unix_ms"`
+	VoiceAllowPermitted  bool                 `json:"voice_allow_permitted,omitempty"`
+	QuestionHeading      string               `json:"question_heading,omitempty"`
+	CancelVerb           string               `json:"cancel_verb,omitempty"`
+	TimeoutMs            int                  `json:"timeout_ms,omitempty"`
+	CropPreviewPNG       []byte               `json:"crop_preview_png,omitempty"`
+	ObservationID        string               `json:"observation_id,omitempty"`
+}
+
+// ApprovalVoiceIntentPayload carries a nonce-free local offline voice approval or denial intent.
+// Authorized exclusively for RoleLauncher (to broker) and broker-forwarded to RoleApproval (ASK-5/ASK-6).
+type ApprovalVoiceIntentPayload struct {
+	Decision        string `json:"decision"` // "allow" or "deny"
+	Utterance       string `json:"utterance,omitempty"`
+	TimestampUnixMs int64  `json:"timestamp_unix_ms"`
 }
 
 // ApprovalDecisionPayload is signed ONLY by RoleApproval after a fresh armed pointer gesture.
 // Optional SetSafetyMode ("full_auto", "relaxed_safe", "standard", "read_only") atomically updates
 // the active SafetyBroker approval policy and persisted ExecutionConfig upon physical confirmation.
 type ApprovalDecisionPayload struct {
-	ChallengeID     string `json:"challenge_id"`
-	ChallengeNonce  string `json:"challenge_nonce"`
-	Epoch           uint64 `json:"epoch"`
-	Approved        bool   `json:"approved"`
-	SetSafetyMode   string `json:"set_safety_mode,omitempty"`
-	SubmittedAtUnix int64  `json:"submitted_at_unix_ms"`
+	ChallengeID     string                `json:"challenge_id"`
+	ChallengeNonce  string                `json:"challenge_nonce"`
+	Epoch           uint64                `json:"epoch"`
+	Approved        bool                  `json:"approved"`
+	SetSafetyMode   string                `json:"set_safety_mode,omitempty"`
+	Origin          domain.ApprovalOrigin `json:"origin,omitempty"`
+	SubmittedAtUnix int64                 `json:"submitted_at_unix_ms"`
 }
 
 // ApprovalWindowBoundsPayload is signed ONLY by RoleApproval to report the dialog's outer
@@ -485,27 +500,37 @@ type ExecTaskStatusPayload struct {
 	UpdatedAtUnixMs  int64  `json:"updated_at_unix_ms,omitempty"`
 }
 
+// NumberClickSpec describes a numbered accessibility click target sent over IPC.
+type NumberClickSpec = domain.NumberClickSpec
+
 // UserIntentRequest is accepted ONLY by cmd/dive-launcher's local control server from RoleUI.
 type UserIntentRequest struct {
-	Action              string   `json:"action"` // "status" | "enable_execution" | "disable_execution" | "emergency_stop" | "set_approval_tier" | "set_window_lock" | "open_os_execution_settings" | "local_llm_status" | "local_llm_download" | "local_llm_cancel" | "local_llm_start" | "local_llm_stop" | "local_stt_download" | "local_stt_cancel_download" | "local_stt_start" | "local_stt_stop" | "reveal_app_in_finder" | "run_exec_task" | "exec_task_status" | "cancel_exec_task"
-	ConsentAcknowledged bool     `json:"consent_acknowledged,omitempty"`
-	ApprovalTier        string   `json:"approval_tier,omitempty"`
-	WindowLockEnabled   bool     `json:"window_lock_enabled,omitempty"`
-	STTModelID          string   `json:"stt_model_id,omitempty"`
-	Target              string   `json:"target,omitempty"`
-	WantBrokerTicket    bool     `json:"want_broker_ticket,omitempty"`
-	ModelID             string   `json:"model_id,omitempty"`
-	CustomGGUFPath      string   `json:"custom_gguf_path,omitempty"`
-	CustomMMProjPath    string   `json:"custom_mmproj_path,omitempty"`
-	Accelerator         string   `json:"accelerator,omitempty"`
-	Port                int      `json:"port,omitempty"`
-	ContextSize         int      `json:"context_size,omitempty"`
-	UseMirror           bool     `json:"use_mirror,omitempty"`
-	Prompt              string   `json:"prompt,omitempty"`
-	ShareMode           string   `json:"share_mode,omitempty"`
-	DisplayIDs          []string `json:"display_ids,omitempty"`
-	MaxSteps            int      `json:"max_steps,omitempty"`
-	JobID               string   `json:"job_id,omitempty"`
+	Action              string            `json:"action"` // "status" | "enable_execution" | "disable_execution" | "emergency_stop" | "set_approval_tier" | "set_window_lock" | "open_os_execution_settings" | "local_llm_status" | "local_llm_download" | "local_llm_cancel" | "local_llm_start" | "local_llm_stop" | "local_stt_download" | "local_stt_cancel_download" | "local_stt_start" | "local_stt_stop" | "reveal_app_in_finder" | "run_exec_task" | "exec_task_status" | "cancel_exec_task" | "opensky_builtin"
+	ConsentAcknowledged bool              `json:"consent_acknowledged,omitempty"`
+	ApprovalTier        string            `json:"approval_tier,omitempty"`
+	WindowLockEnabled   bool              `json:"window_lock_enabled,omitempty"`
+	STTModelID          string            `json:"stt_model_id,omitempty"`
+	Target              string            `json:"target,omitempty"`
+	WantBrokerTicket    bool              `json:"want_broker_ticket,omitempty"`
+	ModelID             string            `json:"model_id,omitempty"`
+	CustomGGUFPath      string            `json:"custom_gguf_path,omitempty"`
+	CustomMMProjPath    string            `json:"custom_mmproj_path,omitempty"`
+	Accelerator         string            `json:"accelerator,omitempty"`
+	Port                int               `json:"port,omitempty"`
+	ContextSize         int               `json:"context_size,omitempty"`
+	UseMirror           bool              `json:"use_mirror,omitempty"`
+	Prompt              string            `json:"prompt,omitempty"`
+	ShareMode           string            `json:"share_mode,omitempty"`
+	DisplayIDs          []string          `json:"display_ids,omitempty"`
+	MaxSteps            int               `json:"max_steps,omitempty"`
+	JobID               string            `json:"job_id,omitempty"`
+	InputOrigin         string            `json:"input_origin,omitempty"` // "typing" | "voice"
+	BuiltInOp           string            `json:"built_in_op,omitempty"`
+	BuiltInArg          string            `json:"built_in_arg,omitempty"`
+	BuiltInSteps        []string          `json:"built_in_steps,omitempty"`
+	BuiltInVars         map[string]string `json:"built_in_vars,omitempty"`
+	BuiltInAmount       int               `json:"built_in_amount,omitempty"`
+	NumberTarget        *NumberClickSpec  `json:"number_target,omitempty"`
 }
 
 // UserIntentResponse reports launcher mode, optional freshly provisioned RoleUI broker ticket,

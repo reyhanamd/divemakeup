@@ -48,6 +48,7 @@ const (
 	MsgApprovalChallenge    = "approval.challenge"
 	MsgApprovalSubscribe    = "approval.subscribe"
 	MsgApprovalWindowBounds = "approval.window_bounds"
+	MsgApprovalVoiceIntent  = "approval.voice_intent"
 	MsgLeaseAcquire         = "lease.acquire"
 	MsgLeaseRelease         = "lease.release"
 	MsgEmergencyStop        = "emergency.stop"
@@ -535,6 +536,9 @@ func roleAllowsMessage(role domain.PrincipalRole, msgType string) bool {
 	case MsgApprovalDecision, MsgApprovalSubscribe, MsgApprovalWindowBounds:
 		// ONLY the isolated minimal approval process may subscribe to challenges, report its window bounds, or submit approval decisions.
 		return role == domain.RoleApproval
+	case MsgApprovalVoiceIntent:
+		// Nonce-free local voice approval/denial intent forwarded strictly by RoleLauncher to broker (which forwards to RoleApproval).
+		return role == domain.RoleLauncher
 	case MsgProvisionPeer, MsgBrokerShutdown, MsgSetApprovalTier, MsgSetWindowLock, MsgResetSessionTaint:
 		// ONLY the verified parent launcher orchestrator may provision sibling peers, request graceful drain, switch approval tier, toggle window lock, or reset transient session web taint at a fresh human task boundary.
 		return role == domain.RoleLauncher

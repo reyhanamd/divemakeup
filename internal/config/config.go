@@ -46,7 +46,7 @@ const (
 	maxModelNameLen             = 128
 	maxCustomURLLen             = 512
 	defaultTogglePTTSecs        = 45
-	MaxCustomInstructionsRunes  = 2000
+	MaxCustomInstructionsRunes  = 3000
 	maxLiveBarAnchorCoord       = 32768.0
 )
 
@@ -507,6 +507,27 @@ type UIConfig struct {
 	ShowInMode                    string           `json:"show_in_mode,omitempty"`
 	ExperimentalSystemFluidCursor bool             `json:"experimental_system_fluid_cursor,omitempty"`
 	SystemFluidCursorPreset       string           `json:"system_fluid_cursor_preset,omitempty"` // "skydive" (default), "mist", "obsidian"
+	SlowerMouse                   bool             `json:"slower_mouse,omitempty"`
+	ShareButtonNames              bool             `json:"share_button_names,omitempty"`
+	OneWindowOnly                 bool             `json:"one_window_only,omitempty"`
+	PinnedDisplayID               string           `json:"pinned_display_id,omitempty"`
+	LinuxMouseSensitivity         string           `json:"linux_mouse_sensitivity,omitempty"` // "easily" (default), "normal", "less"
+	OpenAtLogin                   bool             `json:"open_at_login,omitempty"`
+	AutoCheckUpdates              bool             `json:"auto_check_updates,omitempty"`
+	GitHubUpdateDisclosed         bool             `json:"github_update_disclosed,omitempty"`
+}
+
+// EffectiveLinuxMouseSensitivity returns the normalized Linux mouse pause sensitivity
+// ("easily" by default, "normal", or "less").
+func (u UIConfig) EffectiveLinuxMouseSensitivity() string {
+	switch strings.ToLower(strings.TrimSpace(u.LinuxMouseSensitivity)) {
+	case "normal":
+		return "normal"
+	case "less":
+		return "less"
+	default:
+		return "easily"
+	}
 }
 
 // NormalizeMouseTakeoverMode normalizes empty or unrecognized modes to MouseTakeoverCoexist,
@@ -628,6 +649,9 @@ type ProviderConfig struct {
 	DisableThinking    bool           `json:"disable_thinking,omitempty"`
 	ReasoningEffort    string         `json:"reasoning_effort,omitempty"` // "", "none", "low", "medium", "high"
 	AllowOllamaRemote  bool           `json:"allow_ollama_remote,omitempty"`
+	ChatGPTFastMode    bool           `json:"chatgpt_fast_mode,omitempty"`
+	ChatGPTLocalSTT    bool           `json:"chatgpt_local_stt,omitempty"`
+	LiveConversation   bool           `json:"live_conversation,omitempty"`
 }
 
 // EffectiveOpenAIServiceTier returns the normalized trimmed-lowercase OpenAI service tier
@@ -1114,9 +1138,7 @@ func (c Config) Validate() error {
 	}
 
 	switch c.Share.DefaultShareMode {
-	case domain.ShareDisabled, domain.SharePinnedDisplay, domain.ShareFollowActive, domain.ShareExplicitDisplays:
-	case domain.ShareSingleWindow:
-		return fmt.Errorf("%w: ShareSingleWindow is not supported in M1", ErrInvalidConfig)
+	case domain.ShareDisabled, domain.SharePinnedDisplay, domain.ShareFollowActive, domain.ShareExplicitDisplays, domain.ShareSingleWindow:
 	default:
 		return fmt.Errorf("%w: unknown share mode %d", ErrInvalidConfig, c.Share.DefaultShareMode)
 	}
@@ -1243,6 +1265,14 @@ func (c Config) Validate() error {
 	case "", "skydive", "mist", "obsidian":
 	default:
 		return fmt.Errorf("%w: unsupported system_fluid_cursor_preset %q", ErrInvalidConfig, c.UI.SystemFluidCursorPreset)
+	}
+	switch strings.ToLower(strings.TrimSpace(c.UI.LinuxMouseSensitivity)) {
+	case "", "easily", "normal", "less":
+	default:
+		return fmt.Errorf("%w: unsupported linux_mouse_sensitivity %q", ErrInvalidConfig, c.UI.LinuxMouseSensitivity)
+	}
+	if err := validateShortIdentifier("ui.pinned_display_id", c.UI.PinnedDisplayID, maxDisplayIDLen, false); err != nil {
+		return err
 	}
 
 	if err := c.LocalLLM.Validate(); err != nil {

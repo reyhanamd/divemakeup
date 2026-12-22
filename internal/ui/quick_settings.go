@@ -17,7 +17,7 @@ const (
 	// QuickSettingsDrawerWidth matches the compact floating IslandSheet drawer width.
 	QuickSettingsDrawerWidth = 368
 	// MaxCustomInstructionsRunes caps user-entered guidance instructions safely.
-	MaxCustomInstructionsRunes = 2000
+	MaxCustomInstructionsRunes = config.MaxCustomInstructionsRunes
 	defaultQuickSettingsVer    = "v0.7.13"
 )
 

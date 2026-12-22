@@ -206,6 +206,11 @@ const (
 	ActionFocusWindow ActionKind = "focus_window"
 	ActionOpenURL     ActionKind = "open_url"
 	ActionOpenApp     ActionKind = "open_app"
+	ActionLabel       ActionKind = "label"
+	ActionBox         ActionKind = "box"
+	ActionLine        ActionKind = "line"
+	ActionCopyRegion  ActionKind = "copy_region"
+	ActionRecord      ActionKind = "record"
 )
 
 // SpeedPreset controls logarithmic pointer movement pacing.
@@ -245,10 +250,15 @@ type Action struct {
 	TargetWindowID            string
 	// TargetPID is strictly broker-authoritative (stamped by SafetyBroker after target verification
 	// and before approval digest minting); proposers MUST leave it 0 (validateActionSyntax rejects non-zero).
-	TargetPID    int
-	Summary      string
-	Irreversible bool
-	BaseRisk     ActionRisk
+	TargetPID     int
+	Summary       string
+	Irreversible  bool
+	BaseRisk      ActionRisk
+	Effect        ActionEffect `json:"effect,omitempty"`
+	ForceApproval bool         `json:"force_approval,omitempty"`
+	RecordSeconds int          `json:"record_seconds,omitempty"`
+	MarkKind      string       `json:"mark_kind,omitempty"`
+	CopyRect      *Rect        `json:"copy_rect,omitempty"`
 }
 
 // ActionProposal wraps an Action with strict epoch, observation, and policy versioning.

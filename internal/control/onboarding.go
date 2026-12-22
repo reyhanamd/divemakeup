@@ -18,27 +18,37 @@ const (
 	DefaultTCCRestartExpiry = 15 * time.Minute
 )
 
-// OnboardingStep represents the 5-step M1 read-only onboarding wizard flow.
+// OnboardingStep represents Opensky's 8-step climbing onboarding wizard flow.
+// Voice (Mic -> VoiceTry) precedes AI selection (ProviderSetup), and Permissions is skipped on Windows.
 type OnboardingStep string
 
 const (
 	OnboardingStepWelcome       OnboardingStep = "welcome"
-	OnboardingStepPermissions   OnboardingStep = "permissions"
+	OnboardingStepMic           OnboardingStep = "mic"
+	OnboardingStepVoiceTry      OnboardingStep = "voice_try"
 	OnboardingStepProviderSetup OnboardingStep = "provider_setup"
+	OnboardingStepPermissions   OnboardingStep = "permissions"
+	OnboardingStepShortcut      OnboardingStep = "shortcut"
 	OnboardingStepPractice      OnboardingStep = "practice"
 	OnboardingStepComplete      OnboardingStep = "complete"
 )
 
-// PermissionSnapshot carries normalized M1-only permission statuses (Screen Recording + optional Mic).
-// Accessibility, Input Monitoring, and Apple Events are intentionally unrepresentable in M1 (ADR-0002).
+// PermissionSnapshot carries normalized permission statuses (Screen Recording, Accessibility, and optional Mic).
 type PermissionSnapshot struct {
 	ScreenRecording string `json:"screen_recording"`
+	Accessibility   string `json:"accessibility,omitempty"`
 	Microphone      string `json:"microphone"`
 }
 
 // ScreenGranted reports whether Screen Recording is explicitly authorized or ungated on this OS.
 func (p PermissionSnapshot) ScreenGranted() bool {
 	s := strings.ToLower(strings.TrimSpace(p.ScreenRecording))
+	return s == "granted" || s == "not_required"
+}
+
+// ClickAndTypeGranted reports whether Accessibility / click-and-type control is explicitly authorized or ungated on this OS.
+func (p PermissionSnapshot) ClickAndTypeGranted() bool {
+	s := strings.ToLower(strings.TrimSpace(p.Accessibility))
 	return s == "granted" || s == "not_required"
 }
 
@@ -61,7 +71,7 @@ type OnboardingFunnel struct {
 	CompletedCount       uint64 `json:"completed_count"`
 }
 
-// OnboardingState is the pure-Go, zero-PII, JSON-serializable state of the M1 onboarding wizard.
+// OnboardingState is the pure-Go, zero-PII, JSON-serializable state of the onboarding wizard.
 // Disk I/O lives exclusively in internal/config/onboarding_store.go.
 type OnboardingState struct {
 	SchemaVersion             int              `json:"schema_version"`
@@ -72,10 +82,12 @@ type OnboardingState struct {
 	TCCRestartCount           int              `json:"tcc_restart_count"`
 	TCCRestartRequestedAtUnix int64            `json:"tcc_restart_requested_at_unix,omitempty"`
 	CompletedSandboxes        []string         `json:"completed_sandboxes"`
+	PracticeTasksDone         [3]bool          `json:"practice_tasks_done,omitempty"`
+	PracticeTaskIDs           []string         `json:"practice_task_ids,omitempty"`
 	Funnel                    OnboardingFunnel `json:"funnel"`
 }
 
-// DefaultOnboardingState returns a fresh initial M1 onboarding state starting at Welcome.
+// DefaultOnboardingState returns a fresh initial onboarding state starting at Welcome.
 func DefaultOnboardingState() OnboardingState {
 	return OnboardingState{
 		SchemaVersion:      OnboardingSchemaVersion,
@@ -92,29 +104,115 @@ func (s OnboardingState) Clone() OnboardingState {
 	} else {
 		out.CompletedSandboxes = slices.Clone(s.CompletedSandboxes)
 	}
+	if s.PracticeTaskIDs != nil {
+		out.PracticeTaskIDs = slices.Clone(s.PracticeTaskIDs)
+	}
 	return out
 }
 
-// ValidStep reports whether step is one of the 5 known M1 onboarding steps.
+// ValidOnboardingStep reports whether step is one of the 8 known Opensky onboarding steps.
 func ValidOnboardingStep(step OnboardingStep) bool {
 	switch step {
-	case OnboardingStepWelcome, OnboardingStepPermissions, OnboardingStepProviderSetup, OnboardingStepPractice, OnboardingStepComplete:
+	case OnboardingStepWelcome,
+		OnboardingStepMic,
+		OnboardingStepVoiceTry,
+		OnboardingStepProviderSetup,
+		OnboardingStepPermissions,
+		OnboardingStepShortcut,
+		OnboardingStepPractice,
+		OnboardingStepComplete:
 		return true
 	default:
 		return false
 	}
 }
 
-// OnboardingMachine is a pure-Go state machine governing M1 onboarding steps, bounded macOS TCC
-// restart recovery, and offline sandbox completion tracking.
+// StepAltitude returns the normalized [0.0, 1.0] sky altitude for the Opensky altimeter rail.
+func StepAltitude(step OnboardingStep) float64 {
+	switch step {
+	case OnboardingStepWelcome:
+		return 0.00
+	case OnboardingStepMic:
+		return 0.14
+	case OnboardingStepVoiceTry:
+		return 0.28
+	case OnboardingStepProviderSetup:
+		return 0.45
+	case OnboardingStepPermissions:
+		return 0.62
+	case OnboardingStepShortcut:
+		return 0.78
+	case OnboardingStepPractice:
+		return 0.90
+	case OnboardingStepComplete:
+		return 1.00
+	default:
+		return 0.00
+	}
+}
+
+// OnboardingStepPosition returns the 1-indexed (current, total) display position for step on goos.
+// Windows skips OnboardingStepPermissions, yielding 7 steps instead of 8.
+func OnboardingStepPosition(step OnboardingStep, goos string) (current, total int) {
+	isWin := strings.EqualFold(strings.TrimSpace(goos), "windows")
+	if isWin {
+		switch step {
+		case OnboardingStepWelcome:
+			return 1, 7
+		case OnboardingStepMic:
+			return 2, 7
+		case OnboardingStepVoiceTry:
+			return 3, 7
+		case OnboardingStepProviderSetup, OnboardingStepPermissions:
+			return 4, 7
+		case OnboardingStepShortcut:
+			return 5, 7
+		case OnboardingStepPractice:
+			return 6, 7
+		case OnboardingStepComplete:
+			return 7, 7
+		default:
+			return 1, 7
+		}
+	}
+	switch step {
+	case OnboardingStepWelcome:
+		return 1, 8
+	case OnboardingStepMic:
+		return 2, 8
+	case OnboardingStepVoiceTry:
+		return 3, 8
+	case OnboardingStepProviderSetup:
+		return 4, 8
+	case OnboardingStepPermissions:
+		return 5, 8
+	case OnboardingStepShortcut:
+		return 6, 8
+	case OnboardingStepPractice:
+		return 7, 8
+	case OnboardingStepComplete:
+		return 8, 8
+	default:
+		return 1, 8
+	}
+}
+
+// OnboardingMachine is a pure-Go state machine governing the 8-step Opensky onboarding sequence,
+// bounded macOS TCC restart recovery, and practice task completion tracking.
 type OnboardingMachine struct {
 	state  OnboardingState
+	goos   string
 	expiry time.Duration
 	nowFn  func() time.Time
 }
 
 // NewOnboardingMachine creates a pure-Go OnboardingMachine from initial state (normalized safely).
 func NewOnboardingMachine(initial OnboardingState, nowFn func() time.Time) *OnboardingMachine {
+	return NewOnboardingMachineForOS(initial, "", nowFn)
+}
+
+// NewOnboardingMachineForOS creates an OS-aware OnboardingMachine (skipping Permissions on Windows).
+func NewOnboardingMachineForOS(initial OnboardingState, goos string, nowFn func() time.Time) *OnboardingMachine {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
@@ -125,8 +223,13 @@ func NewOnboardingMachine(initial OnboardingState, nowFn func() time.Time) *Onbo
 	if st.TCCRestartCount < 0 {
 		st.TCCRestartCount = 0
 	}
+	normOS := strings.ToLower(strings.TrimSpace(goos))
+	if normOS == "windows" && st.Step == OnboardingStepPermissions {
+		st.Step = OnboardingStepShortcut
+	}
 	return &OnboardingMachine{
 		state:  st,
+		goos:   normOS,
 		expiry: DefaultTCCRestartExpiry,
 		nowFn:  nowFn,
 	}
@@ -142,13 +245,128 @@ func (m *OnboardingMachine) MarkShown() {
 	m.state.Funnel.ShownCount++
 }
 
-// AdvanceFromWelcome moves from Welcome to Permissions.
+// AdvanceFromWelcome moves from Welcome to Mic (Opensky puts voice before AI).
 func (m *OnboardingMachine) AdvanceFromWelcome() OnboardingStep {
 	if m.state.Step == OnboardingStepWelcome {
-		m.state.Step = OnboardingStepPermissions
+		m.state.Step = OnboardingStepMic
 		m.state.Funnel.StepTransitions++
 	}
 	return m.state.Step
+}
+
+// AdvanceFromMic moves from Mic to VoiceTry (or directly to ProviderSetup when skipped).
+func (m *OnboardingMachine) AdvanceFromMic(skipped bool) OnboardingStep {
+	if m.state.Step == OnboardingStepMic {
+		if skipped {
+			m.state.Step = OnboardingStepProviderSetup
+		} else {
+			m.state.Step = OnboardingStepVoiceTry
+		}
+		m.state.Funnel.StepTransitions++
+	}
+	return m.state.Step
+}
+
+// AdvanceFromVoiceTry moves from VoiceTry to ProviderSetup ("Choose your AI").
+func (m *OnboardingMachine) AdvanceFromVoiceTry(heard bool) OnboardingStep {
+	_ = heard
+	if m.state.Step == OnboardingStepVoiceTry {
+		m.state.Step = OnboardingStepProviderSetup
+		m.state.Funnel.StepTransitions++
+	}
+	return m.state.Step
+}
+
+// AdvanceFromShortcut moves from Shortcut to Practice.
+func (m *OnboardingMachine) AdvanceFromShortcut() OnboardingStep {
+	if m.state.Step == OnboardingStepShortcut {
+		m.state.Step = OnboardingStepPractice
+		m.state.Funnel.StepTransitions++
+	}
+	return m.state.Step
+}
+
+// AdvanceForOS advances the current step according to Opensky's 8-step sequence,
+// automatically skipping OnboardingStepPermissions on Windows.
+func (m *OnboardingMachine) AdvanceForOS(goos string) OnboardingStep {
+	osName := strings.ToLower(strings.TrimSpace(goos))
+	if osName == "" {
+		osName = m.goos
+	}
+	switch m.state.Step {
+	case OnboardingStepWelcome:
+		m.state.Step = OnboardingStepMic
+		m.state.Funnel.StepTransitions++
+	case OnboardingStepMic:
+		m.state.Step = OnboardingStepVoiceTry
+		m.state.Funnel.StepTransitions++
+	case OnboardingStepVoiceTry:
+		m.state.Step = OnboardingStepProviderSetup
+		m.state.Funnel.StepTransitions++
+	case OnboardingStepProviderSetup:
+		if osName == "windows" {
+			m.state.Step = OnboardingStepShortcut
+		} else {
+			m.state.Step = OnboardingStepPermissions
+		}
+		m.state.Funnel.StepTransitions++
+	case OnboardingStepPermissions:
+		m.state.Step = OnboardingStepShortcut
+		m.state.Funnel.StepTransitions++
+	case OnboardingStepShortcut:
+		m.state.Step = OnboardingStepPractice
+		m.state.Funnel.StepTransitions++
+	case OnboardingStepPractice:
+		m.state.Step = OnboardingStepComplete
+		m.state.Completed = true
+		m.state.Funnel.CompletedCount++
+		m.state.Funnel.StepTransitions++
+	}
+	return m.state.Step
+}
+
+// SetPracticeTaskDone persists completion of one of the 3 real-desktop practice tasks (0..2).
+func (m *OnboardingMachine) SetPracticeTaskDone(index int, done bool) {
+	if index < 0 || index >= len(m.state.PracticeTasksDone) {
+		return
+	}
+	m.state.PracticeTasksDone[index] = done
+	id := practiceTaskIDForIndex(index)
+	if id == "" {
+		return
+	}
+	if done {
+		if !slices.Contains(m.state.PracticeTaskIDs, id) {
+			m.state.PracticeTaskIDs = append(m.state.PracticeTaskIDs, id)
+			slices.Sort(m.state.PracticeTaskIDs)
+		}
+	} else {
+		m.state.PracticeTaskIDs = slices.DeleteFunc(m.state.PracticeTaskIDs, func(v string) bool { return v == id })
+	}
+}
+
+// PracticeTasksCompleted reports how many of the 3 practice tasks are done.
+func (m *OnboardingMachine) PracticeTasksCompleted() int {
+	n := 0
+	for _, done := range m.state.PracticeTasksDone {
+		if done {
+			n++
+		}
+	}
+	return n
+}
+
+func practiceTaskIDForIndex(index int) string {
+	switch index {
+	case 0:
+		return "dark_mode"
+	case 1:
+		return "text_bigger"
+	case 2:
+		return "screenshots_folder"
+	default:
+		return ""
+	}
 }
 
 // RecordScreenPermissionPrompt records a user-initiated click to request/open Screen Recording settings.
@@ -199,17 +417,30 @@ func (m *OnboardingMachine) BeginManualTCCRestart(goos string) bool {
 	return true
 }
 
-// GoBack transitions cleanly to the previous onboarding step when possible (Audit P1-6).
+// GoBack transitions cleanly to the previous onboarding step when possible.
 func (m *OnboardingMachine) GoBack() OnboardingStep {
 	switch m.state.Step {
-	case OnboardingStepPermissions:
+	case OnboardingStepMic:
 		m.state.Step = OnboardingStepWelcome
 		m.state.Funnel.StepTransitions++
+	case OnboardingStepVoiceTry:
+		m.state.Step = OnboardingStepMic
+		m.state.Funnel.StepTransitions++
 	case OnboardingStepProviderSetup:
-		m.state.Step = OnboardingStepPermissions
+		m.state.Step = OnboardingStepVoiceTry
+		m.state.Funnel.StepTransitions++
+	case OnboardingStepPermissions:
+		m.state.Step = OnboardingStepProviderSetup
+		m.state.Funnel.StepTransitions++
+	case OnboardingStepShortcut:
+		if m.goos == "windows" {
+			m.state.Step = OnboardingStepProviderSetup
+		} else {
+			m.state.Step = OnboardingStepPermissions
+		}
 		m.state.Funnel.StepTransitions++
 	case OnboardingStepPractice:
-		m.state.Step = OnboardingStepProviderSetup
+		m.state.Step = OnboardingStepShortcut
 		m.state.Funnel.StepTransitions++
 	case OnboardingStepComplete:
 		m.state.Step = OnboardingStepPractice
@@ -259,22 +490,25 @@ func (m *OnboardingMachine) ApplyStartupResume(goos string, afterTCCFlag bool, p
 
 	// Sole authority for permission status is perms (from CheckM1Permission), NEVER afterTCCFlag!
 	if perms.ScreenGranted() {
-		if m.state.Step == OnboardingStepWelcome || m.state.Step == OnboardingStepPermissions {
-			m.state.Step = OnboardingStepProviderSetup
+		// Resume at Shortcut ONLY when coming from Permissions — never skip Mic or VoiceTry.
+		if m.state.Step == OnboardingStepPermissions {
+			m.state.Step = OnboardingStepShortcut
+			m.state.Funnel.StepTransitions++
+		} else if m.state.Step == OnboardingStepWelcome {
+			m.state.Step = OnboardingStepPermissions
 			m.state.Funnel.StepTransitions++
 		}
 		return true, nil
 	}
 
-	// Still not granted after restart: stay on Permissions and surface actionable recheck issue
-	// (no automatic relaunch loop).
+	// Still not granted after restart: stay on Permissions (never skip Mic/VoiceTry unless restarting from TCC).
 	m.state.Step = OnboardingStepPermissions
 	iss := NewIssue(IssueScreenPermissionRequired)
 	return true, &iss
 }
 
-// AdvanceFromPermissions checks authoritative M1 permissions (Screen Recording + optional Mic).
-//   - If allowOfflineSkip is true, allows advancing straight to Practice without Screen Recording.
+// AdvanceFromPermissions checks authoritative permissions (Screen Recording + optional Mic).
+//   - If allowOfflineSkip is true, allows advancing straight to Shortcut without Screen Recording.
 //   - If Screen Recording is denied/not_determined, stays on Permissions and returns IssueScreenPermissionRequired
 //     (or IssueScreenPermissionRestartNeeded on darwin when userGuidedToSettings && TCCRestartCount < MaxAutoTCCRestarts).
 //   - Microphone denial NEVER blocks onboarding; it returns ok=true with an advisory IssueMicPermissionDenied.
@@ -285,7 +519,7 @@ func (m *OnboardingMachine) AdvanceFromPermissions(
 	allowOfflineSkip bool,
 ) (ok bool, advisory *Issue) {
 	if allowOfflineSkip {
-		m.state.Step = OnboardingStepProviderSetup
+		m.state.Step = OnboardingStepShortcut
 		m.state.Funnel.StepTransitions++
 		return true, nil
 	}
@@ -298,7 +532,7 @@ func (m *OnboardingMachine) AdvanceFromPermissions(
 		return false, &iss
 	}
 
-	m.state.Step = OnboardingStepProviderSetup
+	m.state.Step = OnboardingStepShortcut
 	m.state.Funnel.StepTransitions++
 	if !perms.MicGranted() {
 		iss := NewIssue(IssueMicPermissionDenied)
@@ -307,13 +541,23 @@ func (m *OnboardingMachine) AdvanceFromPermissions(
 	return true, nil
 }
 
-// AdvanceFromProviderSetup progresses to Practice, recording whether the user skipped cloud BYOK setup.
+// AdvanceFromProviderSetup progresses from ProviderSetup to Permissions (or Shortcut on Windows).
 func (m *OnboardingMachine) AdvanceFromProviderSetup(skipped bool) OnboardingStep {
+	return m.AdvanceFromProviderSetupForOS(skipped, m.goos)
+}
+
+// AdvanceFromProviderSetupForOS progresses from ProviderSetup to Permissions, skipping directly
+// to Shortcut when goos is "windows".
+func (m *OnboardingMachine) AdvanceFromProviderSetupForOS(skipped bool, goos string) OnboardingStep {
 	m.state.ProviderSkipped = skipped
 	if skipped {
 		m.state.Funnel.ProviderSkippedCount++
 	}
-	m.state.Step = OnboardingStepPractice
+	if strings.EqualFold(strings.TrimSpace(goos), "windows") {
+		m.state.Step = OnboardingStepShortcut
+	} else {
+		m.state.Step = OnboardingStepPermissions
+	}
 	m.state.Funnel.StepTransitions++
 	return m.state.Step
 }

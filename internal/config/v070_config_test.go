@@ -379,7 +379,7 @@ func TestV070UIConfigAdditiveFieldsAndValidation(t *testing.T) {
 		{"out_of_range_x", func(c *Config) { c.UI.LiveBarAnchorX = 40000 }},
 		{"out_of_range_y", func(c *Config) { c.UI.LiveBarAnchorY = -32769 }},
 		{"bad_edge", func(c *Config) { c.UI.LiveBarAnchorEdge = "diagonal" }},
-		{"instructions_too_long", func(c *Config) { c.UI.CustomInstructions = strings.Repeat("妆", 2001) }},
+		{"instructions_too_long", func(c *Config) { c.UI.CustomInstructions = strings.Repeat("妆", MaxCustomInstructionsRunes+1) }},
 		{"bad_show_in_mode", func(c *Config) { c.UI.ShowInMode = "tray_only" }},
 	}
 	for _, tc := range invalidCases {

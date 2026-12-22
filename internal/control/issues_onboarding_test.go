@@ -84,11 +84,27 @@ func TestOnboardingStateMachineTCCRestartCapAndAuthIsolation(t *testing.T) {
 	now := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time { return now }
 
-	// 1. Standard Welcome -> Permissions (denied -> guided -> restart allowed once -> cap blocks 2nd restart).
-	m := NewOnboardingMachine(DefaultOnboardingState(), nowFn)
+	// 1. Standard Welcome -> Mic -> VoiceTry -> ProviderSetup -> Permissions -> Shortcut -> Practice -> Complete.
+	m := NewOnboardingMachineForOS(DefaultOnboardingState(), "darwin", nowFn)
 	m.MarkShown()
-	if step := m.AdvanceFromWelcome(); step != OnboardingStepPermissions {
-		t.Fatalf("expected permissions step, got %q", step)
+	if step := m.AdvanceFromWelcome(); step != OnboardingStepMic {
+		t.Fatalf("expected mic step, got %q", step)
+	}
+	if step := m.AdvanceFromMic(false); step != OnboardingStepVoiceTry {
+		t.Fatalf("expected voice_try step, got %q", step)
+	}
+	// ApplyStartupResume with no pending TCC flag must NOT skip Mic/VoiceTry.
+	if resumed, resIss := m.ApplyStartupResume("darwin", false, PermissionSnapshot{ScreenRecording: "granted"}); resumed || resIss != nil {
+		t.Fatalf("unexpected resume without pending flag: resumed=%v iss=%+v", resumed, resIss)
+	}
+	if m.State().Step != OnboardingStepVoiceTry {
+		t.Fatalf("expected VoiceTry preserved, got %q", m.State().Step)
+	}
+	if step := m.AdvanceFromVoiceTry(true); step != OnboardingStepProviderSetup {
+		t.Fatalf("expected provider_setup step, got %q", step)
+	}
+	if step := m.AdvanceFromProviderSetup(true); step != OnboardingStepPermissions {
+		t.Fatalf("expected permissions step on darwin, got %q", step)
 	}
 
 	deniedPerms := PermissionSnapshot{ScreenRecording: "denied", Microphone: "denied"}
@@ -125,28 +141,45 @@ func TestOnboardingStateMachineTCCRestartCapAndAuthIsolation(t *testing.T) {
 		t.Fatalf("expected consumed pending restart to be idempotent no-op, got resumed=%v iss=%+v", r2, i2)
 	}
 
-	// 3. Non-darwin strictly ignores --after-tcc-restart and never permits BeginTCCRestart.
-	winMachine := NewOnboardingMachine(DefaultOnboardingState(), nowFn)
+	// 3. Windows skips Permissions directly to Shortcut and strictly ignores --after-tcc-restart.
+	winMachine := NewOnboardingMachineForOS(DefaultOnboardingState(), "windows", nowFn)
 	if okWin, _ := winMachine.BeginTCCRestart("windows"); okWin {
 		t.Fatal("BeginTCCRestart must return false on windows")
 	}
 	if rWin, iWin := winMachine.ApplyStartupResume("windows", true, deniedPerms); rWin || iWin != nil {
 		t.Fatalf("windows must ignore --after-tcc-restart, got resumed=%v iss=%+v", rWin, iWin)
 	}
+	winMachine.AdvanceFromWelcome()
+	winMachine.AdvanceFromMic(false)
+	winMachine.AdvanceFromVoiceTry(true)
+	if step := winMachine.AdvanceFromProviderSetup(true); step != OnboardingStepShortcut {
+		t.Fatalf("windows must skip Permissions to Shortcut, got %q", step)
+	}
+	if cur, total := OnboardingStepPosition(OnboardingStepShortcut, "windows"); cur != 5 || total != 7 {
+		t.Fatalf("windows step position mismatch: %d/%d", cur, total)
+	}
 
-	// 4. Granted Screen Recording + Denied Mic advances to ProviderSetup with advisory Mic issue (never blocks!).
-	grantedScreenOnly := PermissionSnapshot{ScreenRecording: "granted", Microphone: "denied"}
+	// 4. Granted Screen Recording + Denied Mic advances to Shortcut with advisory Mic issue (never blocks!).
+	grantedScreenOnly := PermissionSnapshot{ScreenRecording: "granted", Accessibility: "granted", Microphone: "denied"}
+	if !grantedScreenOnly.ClickAndTypeGranted() {
+		t.Fatal("expected ClickAndTypeGranted true")
+	}
 	ok, adv := m.AdvanceFromPermissions("darwin", grantedScreenOnly, true, false)
 	if !ok || adv == nil || adv.Code != IssueMicPermissionDenied {
 		t.Fatalf("expected advance with advisory Mic issue, got ok=%v adv=%+v", ok, adv)
 	}
-	if m.State().Step != OnboardingStepProviderSetup {
-		t.Fatalf("expected ProviderSetup step, got %q", m.State().Step)
+	if m.State().Step != OnboardingStepShortcut {
+		t.Fatalf("expected Shortcut step, got %q", m.State().Step)
 	}
 
-	// 5. Skip cloud BYOK -> Practice -> record all 3 sandboxes -> Finish.
-	if step := m.AdvanceFromProviderSetup(true); step != OnboardingStepPractice {
+	// 5. Shortcut -> Practice -> record practice tasks & sandboxes -> Finish.
+	if step := m.AdvanceFromShortcut(); step != OnboardingStepPractice {
 		t.Fatalf("expected Practice step, got %q", step)
+	}
+	m.SetPracticeTaskDone(0, true)
+	m.SetPracticeTaskDone(2, true)
+	if m.PracticeTasksCompleted() != 2 {
+		t.Fatalf("expected 2 practice tasks done, got %d", m.PracticeTasksCompleted())
 	}
 	m.RecordSandboxResult("flyer_annotate", true)
 	m.RecordSandboxResult("guide_finder", true)
@@ -155,6 +188,9 @@ func TestOnboardingStateMachineTCCRestartCapAndAuthIsolation(t *testing.T) {
 	finalSt := m.Finish()
 	if !finalSt.Completed || finalSt.Step != OnboardingStepComplete || len(finalSt.CompletedSandboxes) != 3 {
 		t.Fatalf("unexpected final onboarding state: %+v", finalSt)
+	}
+	if !finalSt.PracticeTasksDone[0] || finalSt.PracticeTasksDone[1] || !finalSt.PracticeTasksDone[2] {
+		t.Fatalf("unexpected PracticeTasksDone: %+v", finalSt.PracticeTasksDone)
 	}
 	if finalSt.Funnel.SandboxAttempts != 4 || finalSt.Funnel.SandboxPasses != 3 {
 		t.Fatalf("unexpected funnel counters: %+v", finalSt.Funnel)

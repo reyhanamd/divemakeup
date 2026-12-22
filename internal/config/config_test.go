@@ -87,11 +87,16 @@ func TestDefaultConfigValidationAndOfficialEndpoints(t *testing.T) {
 		}
 	}
 
-	// Reject M1-disallowed ShareSingleWindow, invalid budgets, and unknown schema version.
-	badSingle := DefaultConfig()
-	badSingle.Share.DefaultShareMode = domain.ShareSingleWindow
-	if err := badSingle.Validate(); !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("expected ErrInvalidConfig for ShareSingleWindow, got %v", err)
+	// Accept ShareSingleWindow on exp/opensky-parity; reject unknown ShareMode, invalid budgets, and unknown schema version.
+	singleOK := DefaultConfig()
+	singleOK.Share.DefaultShareMode = domain.ShareSingleWindow
+	if err := singleOK.Validate(); err != nil {
+		t.Fatalf("expected ShareSingleWindow accepted on exp/opensky-parity, got %v", err)
+	}
+	badShare := DefaultConfig()
+	badShare.Share.DefaultShareMode = domain.ShareMode(99)
+	if err := badShare.Validate(); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig for unknown ShareMode, got %v", err)
 	}
 
 	badSchema := DefaultConfig()

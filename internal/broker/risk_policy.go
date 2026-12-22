@@ -39,11 +39,12 @@ var (
 )
 
 // ApprovalOrigin identifies how an approval confirmation was obtained.
-type ApprovalOrigin string
+type ApprovalOrigin = domain.ApprovalOrigin
 
 const (
-	OriginPhysicalPointer ApprovalOrigin = "physical_pointer"
-	OriginVoice           ApprovalOrigin = "voice"
+	OriginPhysicalPointer = domain.OriginPhysicalPointer
+	OriginKeyboard        = domain.OriginKeyboard
+	OriginVoice           = domain.OriginVoice
 )
 
 // ActionFloorVerdict is the deterministic, non-bypassable floor classification of an ActionProposal.

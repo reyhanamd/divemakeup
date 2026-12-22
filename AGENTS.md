@@ -33,6 +33,7 @@
    - Pure-Go M1 core packages (`config`, `media`, `decision`, `dsl`, `control`, `engine/...`, `adapters/realtime/...`) MUST NOT import `os/exec`, `unsafe`, `syscall`, `purego`, or `golang.org/x/sys` (AST Gate 2c).
    - M1 requests ONLY Screen Recording + optional Microphone; Accessibility / Input Monitoring / Apple Events are forbidden until M1.5.
 3. **Approval Separation**: `cmd/dive-approval` is a minimal independent approval UI; it must never import model DSL parsers, Overlay renderers, or `ActionProposer` paths.
+   - **[exp/opensky-parity Branch Override — 3A]**: `cmd/dive-approval` renders as a `352px` cancel-focused paired-verb Night-Blue sheet anchored at The Bar coordinates while preserving full process and HMAC isolation.
 4. **MyGo 1.0 Signals API Only**:
    - Pinned strictly to `github.com/egoist/mygo v1.0.0-beta.14` with no unapproved `replace` directives.
    - `ui.View` runs once per window; bind all dynamic labels, colors, and subtrees via `ui.Signal`, `func() T` closures, `ui.Dynamic`, `ui.Show`, or `ui.For`.
@@ -46,6 +47,7 @@
 3. **Broker-Exclusive Challenges**: All `ApprovalChallenge` objects and `ChallengeNonce` values remain exclusive to `SafetyBroker` and the isolated `cmd/dive-approval` channel; never expose secret fields or mutable pointers to proposers.
 4. **UI Main-Thread Signal Writes**: All `ui.Signal` mutations MUST run on the owning window's UI thread via `ui.Context.Post(...)`; background stores remain pure lock-protected Go types.
 5. **Fresh Armed Approval Gestures**: `cmd/dive-approval` MUST block focused `Enter`/`Space` activation, start the arming timer only when the window is actually shown (`MarkShown`), and require a fresh armed primary-pointer press-and-release gesture.
+   - **[exp/opensky-parity Branch Override — 3A]**: On branch `exp/opensky-parity`, the isolated `cmd/dive-approval` Night-Blue sheet enforces a **`400ms` post-`MarkShown` arming delay**, a **`24s` approval TTL** (silence = deny), **cancel-focused paired verbs** (left cancel button holds default focus so accidental `Enter`/`Space` never approves), and authenticated **`Origin`** tracking (`OriginPhysicalPointer`, `OriginKeyboard`, and `VoiceAllowPermitted`-gated `OriginVoice` carried via nonce-free `MsgApprovalVoiceIntent` from `RoleLauncher` — zero challenge nonce exposure to proposers or launchers; `pay`/`delete`/`run`/unreadable clicks strictly forbid voice approval).
 6. **Fail-Closed Input Ownership**: Every `InputLedger` ownership transition MUST handle persistence errors and partial release failures without deleting unconfirmed/unreleased entries.
 7. **Per-Target Cross-Platform Gates**: All dependency isolation checks MUST run against every release `GOOS/GOARCH` target, never host-only.
 8. **Fail-Fast Dependency Analysis**: Any `go list` error or empty dependency graph MUST fail the gate script immediately.
