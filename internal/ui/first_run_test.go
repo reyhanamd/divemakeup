@@ -121,18 +121,38 @@ func TestFirstRun_SafetyNoticeMatchesMode(t *testing.T) {
 		t.Skip("store builds are always read-only")
 	}
 	mygoui.TakeTurn(t)
-	keys := map[string]string{"": "readonly", "relaxed_safe": "auto", "standard": "approval", "strict": "approval", "full_auto": "full"}
-	for tier, want := range keys {
+	oc := osCopyFor(LangEN)
+	// Opensky 0.9.9 QSSafety uses 3 Ask-before radio tiers:
+	// "" / relaxed_safe -> Only when it matters (shows AskAlwaysStopHint)
+	// standard / strict -> Every click and keystroke (shows AskAlwaysStopHint)
+	// full_auto -> Never (shows AskNeverWarn)
+	cases := []struct {
+		tier     string
+		wantWarn bool
+	}{
+		{"", false},
+		{"relaxed_safe", false},
+		{"standard", false},
+		{"strict", false},
+		{"full_auto", true},
+	}
+	for _, tc := range cases {
 		qs := NewQuickSettingsState(LangEN)
-		qs.ExecMode.Set(tier != "")
-		qs.ApprovalTier.Set(tier)
+		qs.ExecMode.Set(tc.tier != "")
+		qs.ApprovalTier.Set(tc.tier)
 		qs.goPage(QSSafety)
 		tt := mygoui.NewTester(func() { RenderQuickSettings(qs) }, QuickSettingsDrawerWidth, 560)
 		tt.Frame()
-		for _, key := range keys {
-			if got := tt.HasText(firstRunLabel(LangEN, "floor_"+key+"_title")); got != (key == want) {
-				t.Errorf("tier %q: notice %q shown=%v", tier, key, got)
+		for _, want := range []string{oc.AskMattersTitle, oc.AskEveryTitle, oc.AskNeverTitle} {
+			if !tt.HasText(want) {
+				t.Errorf("tier %q: missing radio option %q", tc.tier, want)
 			}
+		}
+		if gotWarn := tt.HasText(oc.AskNeverWarn); gotWarn != tc.wantWarn {
+			t.Errorf("tier %q: AskNeverWarn shown=%v, want %v", tc.tier, gotWarn, tc.wantWarn)
+		}
+		if gotStop := tt.HasText(oc.AskAlwaysStopHint); gotStop != !tc.wantWarn {
+			t.Errorf("tier %q: AskAlwaysStopHint shown=%v, want %v", tc.tier, gotStop, !tc.wantWarn)
 		}
 		tt.Close()
 	}
@@ -191,33 +211,34 @@ func TestFirstRun_NoAIQuestionIsNotAnsweredByPractice(t *testing.T) {
 func TestFirstRun_NoAICardActions(t *testing.T) {
 	mygoui.TakeTurn(t)
 	qi := NewQuickInputState(LangEN)
-	var connected, practiced int
+	var connected int
 	var submitted []string
 	var local []LocalCommandAction
 	qi.OnConnectAI = func() { connected++ }
-	qi.OnOpenPractice = func() { practiced++ }
 	qi.OnSubmit = func(text string) { submitted = append(submitted, text); qi.AINotConnected.Set(true) }
 	qi.OnLocalCommand = func(cmd LocalCommandAction) bool { local = append(local, cmd); return true }
 	_, before := qi.DesiredSize()
 	tt := mygoui.NewTester(func() { RenderQuickInput(qi) }, 400, 300)
 	defer tt.Close()
-	title := firstRunLabel(LangEN, "no_ai_title")
-	for i, btn := range []string{"no_ai_connect", "no_ai_practice"} {
+	oc := osCopyFor(LangEN)
+	v := v070For(LangEN)
+	title := v.QSAINotSetUp
+	for i, lbl := range []string{v.QSAIConfigureKeyBtn, oc.NotNow} {
 		qi.AINotConnected.Set(true)
 		tt.Frame()
 		if _, h := qi.DesiredSize(); h <= before || !tt.HasText(title) {
 			t.Fatalf("card %d missing or window did not grow: %v", i, tt.Texts())
 		}
-		if err := tt.Click(firstRunLabel(LangEN, btn)); err != nil {
+		if err := tt.Click(lbl); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
 		if tt.HasText(title) {
-			t.Fatalf("card must close after %s", btn)
+			t.Fatalf("card must close after %q", lbl)
 		}
 	}
-	if connected != 1 || practiced != 1 {
-		t.Fatalf("connected=%d practiced=%d", connected, practiced)
+	if connected != 1 {
+		t.Fatalf("connected=%d, want 1", connected)
 	}
 	if len(submitted) != 0 || len(local) != 0 || strings.TrimSpace(qi.Draft.Get()) != "" {
 		t.Fatal("card buttons must not submit anything")
@@ -300,10 +321,11 @@ func TestFirstRun_NoAICard8LocalesAndHeight(t *testing.T) {
 			tt := mygoui.NewTester(func() { RenderQuickInput(qi) }, islandSheetCompactWidth, 320)
 			defer tt.Close()
 			tt.Frame()
-			for _, key := range []string{"no_ai_title", "no_ai_body", "no_ai_connect", "no_ai_practice"} {
-				want := firstRunLabel(lang, key)
+			oc := osCopyFor(lang)
+			v := v070For(lang)
+			for _, want := range []string{v.QSAINotSetUp, v.QSAISwitchNote, oc.NotNow, v.QSAIConfigureKeyBtn} {
 				if !tt.HasText(want) {
-					t.Errorf("lang %s: missing %s (%q) in rendered card", lang, key, want)
+					t.Errorf("lang %s: missing %q in rendered Opensky recovery card", lang, want)
 				}
 			}
 		})

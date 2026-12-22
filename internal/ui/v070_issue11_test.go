@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -48,17 +49,18 @@ func TestIssue11AllEightLocalesInOnboardingQuickSettingsAndTray(t *testing.T) {
 	}, 720, 620)
 	defer ttOnb.Close()
 	ttOnb.Frame()
+	frCopy := openskyCopyFor(LangFR, runtime.GOOS)
 	for _, want := range []string{
-		"Choisir votre IA",
-		"Garder sur cet ordinateur",
-		"Utiliser une clé API",
+		frCopy.AITitle,
+		frCopy.LocalCardTitle,
+		frCopy.KeyCardTitle,
 	} {
 		if !ttOnb.HasText(want) {
 			t.Fatalf("Onboarding FR missing %q; texts=%v", want, ttOnb.Texts())
 		}
 	}
 
-	// Render Quick Settings root in all non-English locales and verify native strings.
+	// Render Quick Settings root in all non-English locales and verify native Opensky 8-row strings.
 	qsLang := ui.NewSignal(LangFR)
 	qs := NewQuickSettingsStateWithLang(qsLang)
 	ttQS := ui.NewTester(func() {
@@ -68,8 +70,8 @@ func TestIssue11AllEightLocalesInOnboardingQuickSettingsAndTray(t *testing.T) {
 	for _, lang := range nonEN {
 		qsLang.Set(lang)
 		ttQS.Frame()
-		v := v070For(lang)
-		for _, want := range []string{v.QSYourAI, v.QSAINotSetUp, v.QSDesktopSkills, v.QSSafety, v.QSAccess, v.QSMore} {
+		oc := osCopyFor(lang)
+		for _, want := range []string{oc.RowYourAI, oc.AINotConnected, oc.RowVoice, oc.RowAskBefore, oc.RowAccess, oc.RowShortcut, oc.RowMore} {
 			if !ttQS.HasText(want) {
 				t.Fatalf("QuickSettings lang=%s missing %q; texts=%v", lang, want, ttQS.Texts())
 			}
@@ -79,7 +81,8 @@ func TestIssue11AllEightLocalesInOnboardingQuickSettingsAndTray(t *testing.T) {
 	// Explicitly verify French strings in Quick Settings & Voice subpage language cycling across all 8 locales.
 	qsLang.Set(LangFR)
 	ttQS.Frame()
-	for _, want := range []string{"Votre IA", "Non configuré", "Skills bureau", "Sécurité", "Accès", "Raccourci", "Plus"} {
+	frQS := osCopyFor(LangFR)
+	for _, want := range []string{frQS.RowYourAI, frQS.AINotConnected, frQS.RowVoice, frQS.RowAskBefore, frQS.RowAccess, frQS.RowShortcut, frQS.RowMore} {
 		if !ttQS.HasText(want) {
 			t.Fatalf("QuickSettings FR missing %q; texts=%v", want, ttQS.Texts())
 		}
@@ -94,9 +97,9 @@ func TestIssue11AllEightLocalesInOnboardingQuickSettingsAndTray(t *testing.T) {
 		t.Fatalf("nextConcreteLanguage only visited %d/8 locales: %v", len(seen), seen)
 	}
 
-	// Verify Tray status rows in French (and every non-English locale).
+	// Verify Opensky dynamic Tray entries in every non-English locale.
 	for _, lang := range nonEN {
-		v := v070For(lang)
+		oc := osCopyFor(lang)
 		vis := false
 		menu := BuildTrayMenuWithState(TrayState{
 			Lang:                lang,
@@ -104,14 +107,11 @@ func TestIssue11AllEightLocalesInOnboardingQuickSettingsAndTray(t *testing.T) {
 			LiveBarVisible:      &vis,
 			OnOpenQuickSettings: func() {},
 		}, TrayCallbacks{})
-		if st := menu.ItemByID("status_summary"); st == nil || st.Label != v.TrayStatusAINotSetUp {
-			t.Fatalf("Tray lang=%s status_summary=%v, want %q", lang, st, v.TrayStatusAINotSetUp)
+		if showItem := menu.ItemByID("show_livebar"); showItem == nil || showItem.Label != oc.TrayAsk {
+			t.Fatalf("Tray lang=%s show_livebar=%v, want %q", lang, showItem, oc.TrayAsk)
 		}
-		if qsItem := menu.ItemByID("open_quick_settings"); qsItem == nil || qsItem.Label != v.TrayQuickSettings {
-			t.Fatalf("Tray lang=%s open_quick_settings=%v, want %q", lang, qsItem, v.TrayQuickSettings)
-		}
-		if showItem := menu.ItemByID("show_livebar"); showItem == nil || showItem.Label != copyFor(lang).TrayShowLiveBar {
-			t.Fatalf("Tray lang=%s show_livebar=%v, want %q", lang, showItem, copyFor(lang).TrayShowLiveBar)
+		if qsItem := menu.ItemByID("open_settings"); qsItem == nil || qsItem.Label != oc.TraySettings {
+			t.Fatalf("Tray lang=%s open_settings=%v, want %q", lang, qsItem, oc.TraySettings)
 		}
 	}
 
@@ -135,8 +135,8 @@ func TestIssue11AllEightLocalesInOnboardingQuickSettingsAndTray(t *testing.T) {
 			}
 		}
 		sheet := LocalCommandCheatSheet(lang)
-		if len(sheet) != 17 {
-			t.Fatalf("lang=%s cheat sheet len=%d, want 17", lang, len(sheet))
+		if len(sheet) != 16 {
+			t.Fatalf("lang=%s cheat sheet len=%d, want 16", lang, len(sheet))
 		}
 		for i, item := range sheet {
 			if item.Description == "" || item.Category == "" || item.Phrase == "" {
@@ -163,28 +163,29 @@ func TestIssue11AllEightLocalesInOnboardingQuickSettingsAndTray(t *testing.T) {
 		}
 	}
 
-	// Render IslandSheet with reply in FR and verify localized gear label + follow-up placeholder.
+	// Render IslandSheet with reply in FR and verify localized Close button + follow-up placeholder.
 	qiLang := ui.NewSignal(LangFR)
 	qi := NewQuickInputStateWithLang(qiLang)
 	qi.UpdateStreamingReply("Réponse test")
 	ttQI := ui.NewTester(func() { RenderQuickInput(qi) }, 368, 560)
 	defer ttQI.Close()
 	ttQI.Frame()
-	if _, ok := ttQI.Find(v070For(LangFR).IslandGearLabel); !ok {
-		t.Fatalf("IslandSheet FR missing localized gear label %q", v070For(LangFR).IslandGearLabel)
+	frOC := osCopyFor(LangFR)
+	if _, ok := ttQI.Find(frOC.Close); !ok {
+		t.Fatalf("IslandSheet FR reply missing localized close label %q", frOC.Close)
 	}
-	if _, ok := ttQI.Find(v070For(LangFR).IslandFollowUpPH); !ok {
-		t.Fatalf("IslandSheet FR missing localized follow-up placeholder %q", v070For(LangFR).IslandFollowUpPH)
+	if _, ok := ttQI.Find(frOC.FollowUpPlaceholder); !ok {
+		t.Fatalf("IslandSheet FR missing localized follow-up placeholder %q", frOC.FollowUpPlaceholder)
 	}
 
-	// Render Quick Settings More subpage in all non-English locales to verify localized cheat sheet.
-	qs.Page.Set(QSMore)
+	// Render Quick Settings Commands ("What you can say") subpage in all non-English locales.
+	qs.Page.Set(QSCommands)
 	for _, lang := range nonEN {
 		qsLang.Set(lang)
 		ttQS.Frame()
 		first := LocalCommandCheatSheet(lang)[0]
 		if !ttQS.HasText(first.Description) {
-			t.Fatalf("QuickSettings More lang=%s missing localized cheat sheet description %q", lang, first.Description)
+			t.Fatalf("QuickSettings Commands lang=%s missing localized cheat sheet description %q", lang, first.Description)
 		}
 	}
 

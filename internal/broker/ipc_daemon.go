@@ -861,8 +861,13 @@ func (d *Daemon) handleIPC(ctx context.Context, vp ipc.VerifiedPrincipal, msgTyp
 		if err != nil {
 			return nil, err
 		}
-		if dec == "allow" && d.onVoiceIntent != nil {
-			d.onVoiceIntent(req)
+		if dec == "allow" {
+			if d.server != nil {
+				_ = d.server.PushApprovalVoiceIntent(req)
+			}
+			if d.onVoiceIntent != nil {
+				d.onVoiceIntent(req)
+			}
 		}
 		return map[string]any{"ok": true, "handled": handled, "decision": dec}, nil
 

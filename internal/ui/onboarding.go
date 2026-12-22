@@ -981,20 +981,11 @@ func keyProviderLabel(id config.PlatformID, lang Language) string {
 	case config.PlatformTrustedRouter:
 		return "TrustedRouter"
 	case config.PlatformBailian:
-		if lang == LangZH || lang == LangZHTW {
-			return "百炼 Qwen"
-		}
-		return "Bailian"
+		return openskyCopyFor(lang, runtime.GOOS).BrandBailian
 	case config.PlatformDoubao:
-		if lang == LangZH || lang == LangZHTW {
-			return "豆包"
-		}
-		return "Doubao"
+		return openskyCopyFor(lang, runtime.GOOS).BrandDoubao
 	case config.PlatformBigModel:
-		if lang == LangZH || lang == LangZHTW {
-			return "智谱"
-		}
-		return "Zhipu"
+		return openskyCopyFor(lang, runtime.GOOS).BrandZhipu
 	case config.PlatformSiliconFlow:
 		return "SiliconFlow"
 	case config.PlatformOpenCodeGo:

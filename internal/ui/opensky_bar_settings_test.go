@@ -56,9 +56,9 @@ func TestOpenskyBar_Idle240x42_HoverZeroMicShift_And11States(t *testing.T) {
 	lb.ReduceMotion.Set(true)
 	tt.Frame()
 	imgLow := tt.Image()
-	stopListen, ok := tt.Find(copyFor(LangEN).Stop)
+	stopListen, ok := tt.Find(v0711Label(LangEN, "voice_tap_to_send"))
 	if !ok {
-		t.Fatal("expected white Stop circle while listening")
+		t.Fatal("expected white active voice circle while listening")
 	}
 	if stopListen.W != 30 || stopListen.H != 30 {
 		t.Fatalf("expected 30x30 Stop circle, got %.0fx%.0f", stopListen.W, stopListen.H)

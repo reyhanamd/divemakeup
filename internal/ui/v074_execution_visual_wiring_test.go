@@ -102,44 +102,26 @@ func TestV074_LocalizeActionVisualBadgeAll8LocalesAndZeroPlaintext(t *testing.T)
 func TestV074_QuickSettingsActionMotionCycleAndApplyRuntimePrefs(t *testing.T) {
 	mygoui.TakeTurn(t)
 	qs := NewQuickSettingsState(LangZH)
-	var seen []config.ActionMotionMode
-	qs.OnSetActionMotionMode = func(mode config.ActionMotionMode) {
-		seen = append(seen, mode)
+	qs.Page.Set(QSMore)
+	var slowerCalls []bool
+	qs.OnSlowerMouseChange = func(on bool) {
+		slowerCalls = append(slowerCalls, on)
 	}
 
 	tt := mygoui.NewTester(func() { RenderQuickSettings(qs) }, QuickSettingsDrawerWidth, 560)
 	defer tt.Close()
 	tt.Frame()
 
-	c := copyFor(LangZH)
-	if !tt.HasText(c.SettingsActionMotion) || !tt.HasText(c.ActionMotionFollowSystem) {
-		t.Fatalf("QuickSettings missing motion row/default label; texts=%v", tt.Texts())
+	oc := osCopyFor(LangZH)
+	if !tt.HasText(oc.MoreSlowerMouse) {
+		t.Fatalf("QuickSettings QSMore missing slower mouse row %q; texts=%v", oc.MoreSlowerMouse, tt.Texts())
 	}
-
-	// Cycle follow_system -> full -> subtle -> off -> follow_system
-	wantSeq := []config.ActionMotionMode{
-		config.ActionMotionFull,
-		config.ActionMotionSubtle,
-		config.ActionMotionOff,
-		config.ActionMotionFollowSystem,
+	if err := tt.Click(oc.MoreSlowerMouse); err != nil {
+		t.Fatalf("click slower mouse toggle: %v", err)
 	}
-	wantLabels := []string{
-		c.ActionMotionFollowSystem,
-		c.ActionMotionFull,
-		c.ActionMotionSubtle,
-		c.ActionMotionOff,
-	}
-	for i, lbl := range wantLabels {
-		if err := tt.Click(lbl); err != nil {
-			t.Fatalf("step %d click %q failed: %v", i, lbl, err)
-		}
-		tt.Frame()
-		if got := qs.ActionMotionMode.Get(); got != wantSeq[i] {
-			t.Fatalf("step %d got mode=%q, want %q", i, got, wantSeq[i])
-		}
-	}
-	if len(seen) != 4 {
-		t.Fatalf("expected 4 callbacks, got %v", seen)
+	tt.Frame()
+	if len(slowerCalls) != 1 || !slowerCalls[0] {
+		t.Fatalf("expected OnSlowerMouseChange(true), got %v", slowerCalls)
 	}
 
 	// Verify SessionCore.applyRuntimePreferences propagates ActionFeedbackMotion to OverlayManager.
@@ -497,8 +479,9 @@ func TestV074_QuickSettingsRootScrollReachableAt560(t *testing.T) {
 	tt := mygoui.NewTester(func() { RenderQuickSettings(qs) }, QuickSettingsDrawerWidth, 560)
 	defer tt.Close()
 	tt.Frame()
-	if !tt.HasText("更多") || !tt.HasText(defaultQuickSettingsVer) {
-		t.Fatalf("Row 8 More/version missing at 560 height; texts=%v", tt.Texts())
+	wantVer := "版本 " + strings.TrimPrefix(defaultQuickSettingsVer, "v")
+	if !tt.HasText("更多") || !tt.HasText(wantVer) {
+		t.Fatalf("Row 8 More/version (%q) missing at 560 height; texts=%v", wantVer, tt.Texts())
 	}
 	if err := tt.Click("更多"); err != nil {
 		t.Fatalf("Row 8 More must be reachable at 560 height: %v", err)

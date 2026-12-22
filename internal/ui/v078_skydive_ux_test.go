@@ -467,8 +467,8 @@ func TestV078_OpenRouterConsentAndTrayElapsedTimer(t *testing.T) {
 	}
 	menu := BuildTrayMenuWithState(st, TrayCallbacks{})
 	items := menu.Items()
-	if len(items) < 2 || items[0].Label != lbl || items[1].ID != "busy_stop" {
-		t.Fatalf("expected running exec label at top and busy_stop promoted, got items=%+v", items)
+	if len(items) < 2 || items[0].ID != "busy_stop" || items[1].ID != "show_livebar" {
+		t.Fatalf("expected busy_stop hoisted to top followed by show_livebar (HOME-1), got items=%+v", items)
 	}
 
 	// Action badge localization for open_url and open_app across all 8 languages.

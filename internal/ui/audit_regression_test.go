@@ -334,8 +334,8 @@ func TestOnboardingManualTCCRestartBackResetAndSandboxPreview(t *testing.T) {
 		t.Fatalf("expected GoBack from Practice -> ProviderSetup, got %s", step)
 	}
 	st := core.ResetOnboarding()
-	if st.Step != control.OnboardingStepPermissions {
-		t.Fatalf("expected ResetOnboarding -> Permissions, got %s", st.Step)
+	if st.Step != control.OnboardingStepMic {
+		t.Fatalf("expected ResetOnboarding -> Mic, got %s", st.Step)
 	}
 
 	// Sandbox preview window renders target boxes AND scaled annotations cleanly (Audit P0-6).

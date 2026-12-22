@@ -413,8 +413,8 @@ func TestDesktopAppCompactIslandDefaultsAndSaveUIPatch(t *testing.T) {
 		t.Fatal("production DesktopApp must default LiveBar CompactIsland=true")
 	}
 	w, h := app.LiveBar.DesiredSize()
-	if w != 260 || h != 44 {
-		t.Fatalf("production DesktopApp compact LiveBar DesiredSize = (%d,%d), want (260,44)", w, h)
+	if w != osBarIdleWidth || h != osBarHeight {
+		t.Fatalf("production DesktopApp compact LiveBar DesiredSize = (%d,%d), want (%d,%d)", w, h, osBarIdleWidth, osBarHeight)
 	}
 	if app.QuickInput.QuickSettings == nil {
 		t.Fatal("production DesktopApp must initialize QuickInput.QuickSettings")

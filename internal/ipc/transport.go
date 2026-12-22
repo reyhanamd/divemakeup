@@ -180,6 +180,32 @@ func (s *Server) PushApprovalChallenge(challenge ApprovalChallengePayload) error
 	}, s.cfg.IODeadline)
 }
 
+// PushApprovalVoiceIntent signs a nonce-free voice intent with the authenticated RoleApproval
+// principal's session secret and transmits it exclusively to the isolated approval connection.
+func (s *Server) PushApprovalVoiceIntent(intent ApprovalVoiceIntentPayload) error {
+	s.mu.Lock()
+	cw := s.approvalConn
+	has := s.hasApproval
+	ap := s.approvalPrincipal
+	s.mu.Unlock()
+
+	if !has || cw == nil {
+		return ErrApprovalUnavailable
+	}
+	rawPayload, err := json.Marshal(intent)
+	if err != nil {
+		return err
+	}
+	env, err := s.cfg.Authenticator.SignForPrincipal(ap.PrincipalID, MsgApprovalVoiceIntent, rawPayload)
+	if err != nil {
+		return err
+	}
+	return cw.write(WireMessage{
+		Kind:     "push",
+		Envelope: env,
+	}, s.cfg.IODeadline)
+}
+
 // Close shuts down the listener, closes active connections, waits for handlers, and unlinks the socket.
 func (s *Server) Close() error {
 	s.mu.Lock()
@@ -481,6 +507,7 @@ type Client struct {
 	pushReplayMu sync.Mutex
 	pushNonces   map[string]time.Time
 	challenges   chan ApprovalChallengePayload
+	voiceIntents chan ApprovalVoiceIntentPayload
 	doneCh       chan struct{}
 	closeOnce    sync.Once
 }
@@ -500,15 +527,16 @@ func Dial(ctx context.Context, socketPath, principalID string, secret []byte) (*
 		return nil, fmt.Errorf("ipc: dial unix %s: %w", socketPath, err)
 	}
 	c := &Client{
-		principalID: principalID,
-		reqPrefix:   randomHex8(),
-		secret:      bytes.Clone(secret),
-		ioDeadline:  defaultIODeadline,
-		conn:        conn,
-		pending:     make(map[string]pendingCall),
-		pushNonces:  make(map[string]time.Time),
-		challenges:  make(chan ApprovalChallengePayload, 16),
-		doneCh:      make(chan struct{}),
+		principalID:  principalID,
+		reqPrefix:    randomHex8(),
+		secret:       bytes.Clone(secret),
+		ioDeadline:   defaultIODeadline,
+		conn:         conn,
+		pending:      make(map[string]pendingCall),
+		pushNonces:   make(map[string]time.Time),
+		challenges:   make(chan ApprovalChallengePayload, 16),
+		voiceIntents: make(chan ApprovalVoiceIntentPayload, 16),
+		doneCh:       make(chan struct{}),
 	}
 	go c.readLoop()
 	return c, nil
@@ -517,6 +545,11 @@ func Dial(ctx context.Context, socketPath, principalID string, secret []byte) (*
 // Challenges returns the authenticated stream of broker-signed approval prompts (RoleApproval only).
 func (c *Client) Challenges() <-chan ApprovalChallengePayload {
 	return c.challenges
+}
+
+// VoiceIntents returns the authenticated stream of broker-signed nonce-free voice approval intents (RoleApproval only).
+func (c *Client) VoiceIntents() <-chan ApprovalVoiceIntentPayload {
+	return c.voiceIntents
 }
 
 // Done closes when the underlying IPC connection terminates.
@@ -768,6 +801,7 @@ func (c *Client) readLoop() {
 		// Codex P2-03: always wipe session secret and close underlying socket on remote disconnect too.
 		_ = c.closeTransportOnly()
 		close(c.challenges)
+		close(c.voiceIntents)
 		close(c.doneCh)
 	}()
 
@@ -806,7 +840,8 @@ func (c *Client) readLoop() {
 				pc.ch <- msg
 			}
 		case "push":
-			if msg.Envelope.MessageType != MsgApprovalChallenge {
+			mt := msg.Envelope.MessageType
+			if mt != MsgApprovalChallenge && mt != MsgApprovalVoiceIntent {
 				continue
 			}
 			c.pendingMu.Lock()
@@ -823,6 +858,17 @@ func (c *Client) readLoop() {
 				continue
 			}
 			if !c.recordPushNonce(msg.Envelope.NonceHex) {
+				continue
+			}
+			if mt == MsgApprovalVoiceIntent {
+				var vi ApprovalVoiceIntentPayload
+				if err := decodeStrictJSON(msg.Envelope.Payload, &vi); err != nil {
+					continue
+				}
+				select {
+				case c.voiceIntents <- vi:
+				default:
+				}
 				continue
 			}
 			var prompt ApprovalChallengePayload

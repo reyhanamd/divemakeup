@@ -58,33 +58,13 @@ func TestV076_LiveBarModeBadgeAndPermBanner(t *testing.T) {
 		t.Fatal("mode badge must stay hidden while LauncherConnected is false")
 	}
 
+	// Opensky 0.9.9 BAR-1: idle LiveBar is badge-free (zero resting AI Auto/Approval/Read-Only pill clutter).
 	lb.LauncherConnected.Set(true)
 	lb.ExecMode.Set(true)
 	lb.ApprovalTier.Set(string(config.ApprovalPolicyRelaxedSafe))
 	tt.Frame()
-	if !tt.HasText(v.ModeBadgeAuto) {
-		t.Fatalf("expected ModeBadgeAuto %q", v.ModeBadgeAuto)
-	}
-	if err := tt.Click(v.ModeBadgeAuto); err != nil {
-		t.Fatalf("click ModeBadgeAuto: %v", err)
-	}
-
-	lb.ApprovalTier.Set(string(config.ApprovalPolicyStandard))
-	tt.Frame()
-	if !tt.HasText(v.ModeBadgeApproval) {
-		t.Fatalf("expected ModeBadgeApproval %q", v.ModeBadgeApproval)
-	}
-
-	lb.ExecMode.Set(false)
-	tt.Frame()
-	if !tt.HasText(v.ModeBadgeReadOnly) {
-		t.Fatalf("expected ModeBadgeReadOnly %q", v.ModeBadgeReadOnly)
-	}
-	if err := tt.Click(v.ModeBadgeReadOnly); err != nil {
-		t.Fatalf("click ModeBadgeReadOnly: %v", err)
-	}
-	if toggleCalls != 2 {
-		t.Fatalf("expected toggleCalls=2, got %d", toggleCalls)
+	if tt.HasText(v.ModeBadgeAuto) || tt.HasText(v.ModeBadgeApproval) || tt.HasText(v.ModeBadgeReadOnly) {
+		t.Fatal("Opensky v0.9.9 LiveBar must keep resting capsule badge-free")
 	}
 
 	// Permission-needed banner ("both") renders both open buttons + retry button.
@@ -129,18 +109,20 @@ func TestV076_QuickInputModeBadgeAndPermStrip(t *testing.T) {
 	qi.OnOpenExecPermSettings = func(target string) { openedTargets = append(openedTargets, target) }
 	qi.OnRetryEnableExec = func() { retryCalls++ }
 
+	_ = toggleCalls
 	baseW, baseH := qi.DesiredSize()
 	qi.LauncherConnected.Set(true)
 	qi.ExecMode.Set(true)
 	qi.ApprovalTier.Set(string(config.ApprovalPolicyRelaxedSafe))
 	badgeW, badgeH := qi.DesiredSize()
-	if badgeW <= baseW || badgeH != baseH {
-		t.Fatalf("expected QuickInput width to grow for exec badge: base=%dx%d badge=%dx%d", baseW, baseH, badgeW, badgeH)
+	// Opensky 0.9.9 BAR-1: Typing Bar stays compact 320x42 with zero resting exec badge.
+	if badgeW != osBarTypingWidth || badgeH != osBarHeight {
+		t.Fatalf("expected badge-free QuickInput %dx%d, got %dx%d", osBarTypingWidth, osBarHeight, badgeW, badgeH)
 	}
 	qi.ExecPermNeeded.Set("accessibility")
 	permW, permH := qi.DesiredSize()
-	if permH <= badgeH || permW != badgeW {
-		t.Fatalf("expected QuickInput height to grow for perm strip: badge=%dx%d perm=%dx%d", badgeW, badgeH, permW, permH)
+	if permH <= badgeH || permW < badgeW {
+		t.Fatalf("expected QuickInput size to grow for perm strip: badge=%dx%d perm=%dx%d", badgeW, badgeH, permW, permH)
 	}
 
 	tt := mygoui.NewTester(func() { RenderQuickInput(qi) }, float32(permW), float32(permH))
@@ -148,17 +130,11 @@ func TestV076_QuickInputModeBadgeAndPermStrip(t *testing.T) {
 	tt.Frame()
 
 	v := v076For(LangEN)
-	if !tt.HasText(v.ModeBadgeAuto) {
-		t.Fatalf("QuickInput missing %q", v.ModeBadgeAuto)
-	}
 	if !tt.HasText(v.OpenAccessibilityBtn) || !tt.HasText(v.RetryExecBtn) {
 		t.Fatalf("QuickInput perm strip missing buttons")
 	}
 	if tt.HasText(v.OpenInputMonBtn) {
 		t.Fatalf("accessibility-only perm strip should not render Input Monitoring button")
-	}
-	if err := tt.Click(v.ModeBadgeAuto); err != nil {
-		t.Fatalf("click QuickInput mode badge: %v", err)
 	}
 	if err := tt.Click(v.OpenAccessibilityBtn); err != nil {
 		t.Fatalf("click QuickInput OpenAccessibilityBtn: %v", err)
@@ -166,9 +142,11 @@ func TestV076_QuickInputModeBadgeAndPermStrip(t *testing.T) {
 	if err := tt.Click(v.RetryExecBtn); err != nil {
 		t.Fatalf("click QuickInput RetryExecBtn: %v", err)
 	}
-	if toggleCalls != 1 || retryCalls != 1 || len(openedTargets) != 1 || openedTargets[0] != "accessibility" {
-		t.Fatalf("unexpected callbacks: toggle=%d retry=%d targets=%v", toggleCalls, retryCalls, openedTargets)
+	if retryCalls != 1 || len(openedTargets) != 1 || openedTargets[0] != "accessibility" {
+		t.Fatalf("unexpected callbacks: retry=%d targets=%v", retryCalls, openedTargets)
 	}
+	_ = baseW
+	_ = baseH
 }
 
 func TestV076_QuickSettingsSafetySwitcherAndAccessRows(t *testing.T) {
@@ -195,40 +173,24 @@ func TestV076_QuickSettingsSafetySwitcherAndAccessRows(t *testing.T) {
 	tt.Frame()
 
 	v := v076For(LangEN)
-	if err := tt.Click(v.ModeBadgeAuto); err != nil {
-		t.Fatalf("click QSSafety Auto segment: %v", err)
+	oc := osCopyFor(LangEN)
+	if err := tt.Click(oc.AskMattersTitle); err != nil {
+		t.Fatalf("click QSSafety AskMatters: %v", err)
 	}
 	if gotMode != config.ExecutionModeAuto || gotTier != config.ApprovalPolicyRelaxedSafe {
-		t.Fatalf("Auto segment got (%q, %q)", gotMode, gotTier)
+		t.Fatalf("AskMatters got (%q, %q)", gotMode, gotTier)
 	}
-	if err := tt.Click(v.ModeBadgeApproval); err != nil {
-		t.Fatalf("click QSSafety Approval segment: %v", err)
-	}
-	if gotMode != config.ExecutionModeApproval || gotTier != config.ApprovalPolicyStandard {
-		t.Fatalf("Approval segment got (%q, %q)", gotMode, gotTier)
-	}
-	if err := tt.Click(v.ModeBadgeReadOnly); err != nil {
-		t.Fatalf("click QSSafety ReadOnly segment: %v", err)
-	}
-	if gotMode != config.ExecutionModeReadOnly || gotTier != config.ApprovalPolicyRelaxedSafe {
-		t.Fatalf("ReadOnly segment got (%q, %q), want (readonly, relaxed_safe)", gotMode, gotTier)
-	}
-
-	// Strict approval tier must be preserved when clicking Approval or ReadOnly (never relaxed to standard).
-	qs.ExecMode.Set(true)
-	qs.ApprovalTier.Set(string(config.ApprovalPolicyStrict))
-	tt.Frame()
-	if err := tt.Click(v.ModeBadgeApproval); err != nil {
-		t.Fatalf("click active Approval segment with strict tier: %v", err)
+	if err := tt.Click(oc.AskEveryTitle); err != nil {
+		t.Fatalf("click QSSafety AskEvery: %v", err)
 	}
 	if gotMode != config.ExecutionModeApproval || gotTier != config.ApprovalPolicyStrict {
-		t.Fatalf("Approval segment with strict tier got (%q, %q), want (approval, strict)", gotMode, gotTier)
+		t.Fatalf("AskEvery got (%q, %q)", gotMode, gotTier)
 	}
-	if err := tt.Click(v.ModeBadgeReadOnly); err != nil {
-		t.Fatalf("click ReadOnly segment with strict tier: %v", err)
+	if err := tt.Click(oc.AskNeverTitle); err != nil {
+		t.Fatalf("click QSSafety AskNever: %v", err)
 	}
-	if gotMode != config.ExecutionModeReadOnly || gotTier != config.ApprovalPolicyStrict {
-		t.Fatalf("ReadOnly segment with strict tier got (%q, %q), want (readonly, strict)", gotMode, gotTier)
+	if gotMode != config.ExecutionModeAuto || gotTier != config.ApprovalPolicyFullAuto {
+		t.Fatalf("AskNever got (%q, %q), want (auto, full_auto)", gotMode, gotTier)
 	}
 
 	// Default ShowExecPermRows matches platform capability (false on Linux/Windows).
@@ -236,33 +198,21 @@ func TestV076_QuickSettingsSafetySwitcherAndAccessRows(t *testing.T) {
 		t.Fatalf("default ShowExecPermRows=%v, want %v", qs.ShowExecPermRows, runtime.GOOS == "darwin")
 	}
 
-	// When ShowExecPermRows is false, QSAccess hides dead macOS Accessibility/Input Monitoring rows.
-	qs.ShowExecPermRows = false
+	// Opensky 0.9.9 QSAccess always renders the 3 clear rows: Mic, Click & type, See screen.
 	qs.Page.Set(QSAccess)
 	tt.Frame()
-	if tt.HasText(v.AccessAccessibilityLabel) || tt.HasText(v.AccessInputMonLabel) {
-		t.Fatalf("QSAccess must hide execution permission rows when ShowExecPermRows is false")
+	for _, want := range []string{oc.PermMic, oc.PermClickType, oc.PermSeeScreen} {
+		if !tt.HasText(want) {
+			t.Fatalf("QSAccess missing %q; texts=%v", want, tt.Texts())
+		}
 	}
-
-	// When ShowExecPermRows is true, QSAccess renders Accessibility and Input Monitoring rows and invokes OnOpenExecPermSettings.
-	qs.ShowExecPermRows = true
-	qs.Page.Set(QSRoot)
-	tt.Frame()
-	qs.Page.Set(QSAccess)
-	tt.Frame()
-	openBtn := v070For(LangEN).QSAccessOpenBtn
-	if !tt.HasText(v.AccessAccessibilityLabel) || !tt.HasText(v.AccessInputMonLabel) {
-		t.Fatalf("QSAccess missing execution permission rows")
+	if err := tt.Click(oc.PermClickType); err != nil {
+		t.Fatalf("click Click & type row: %v", err)
 	}
-	if err := tt.Click(openBtn + " " + v.AccessAccessibilityLabel); err != nil {
-		t.Fatalf("click Accessibility open button: %v", err)
-	}
-	if err := tt.Click(openBtn + " " + v.AccessInputMonLabel); err != nil {
-		t.Fatalf("click Input Monitoring open button: %v", err)
-	}
-	if len(gotPermTargets) != 2 || gotPermTargets[0] != "accessibility" || gotPermTargets[1] != "input_monitoring" {
+	if len(gotPermTargets) != 1 || gotPermTargets[0] != "accessibility" {
 		t.Fatalf("unexpected QSAccess targets=%v", gotPermTargets)
 	}
+	_ = v
 }
 
 func TestV076_ControlCenterExecutionSafetyCard(t *testing.T) {
@@ -567,56 +517,38 @@ func TestV076_ClearExecPermNeededAndDismissCallbacks(t *testing.T) {
 		t.Fatalf("IslandModeSettings QSRoot must not render duplicate top permission strip")
 	}
 	ttRoot.Close()
-	// Re-render QuickInput in IslandModeSettings (QSSafety) to verify exact compact height and single drawer banner.
+	// Re-render QuickInput in IslandModeSettings (QSSafety) to verify exact subpage height (no top Bar row on nested pages).
 	qi.QuickSettings.Page.Set(QSSafety)
 	sw, sh := qi.DesiredSize()
-	wantSH := islandSheetBarHeight + islandSheetPadV + islandSheetOuterGap + QuickSettingsDesiredHeightFor(QSSafety, false, qi.QuickSettings.ShowExecPermRows, true)
+	wantSH := QuickSettingsDesiredHeightFor(QSSafety, false, qi.QuickSettings.ShowExecPermRows, true)
 	if sh != wantSH {
-		t.Fatalf("IslandModeSettings QSSafety height=%d, want %d (must not add duplicate islandSheetPermStripH)", sh, wantSH)
+		t.Fatalf("IslandModeSettings QSSafety height=%d, want %d", sh, wantSH)
 	}
 	ttSet := mygoui.NewTester(func() { RenderQuickInput(qi) }, float32(sw), float32(sh))
 	defer ttSet.Close()
 	ttSet.Frame()
-	if !ttSet.HasText(v076For(LangEN).PermNeededAccessibilityDesc) {
-		t.Fatalf("IslandModeSettings QSSafety should render its single permission banner inside drawer")
+	if ttSet.HasText(v076For(LangEN).PermNeededAccessibilityDesc) {
+		t.Fatalf("IslandModeSettings QSSafety must keep clean Opensky 3-tier Ask-before radios without top perm strip")
 	}
 }
 
 func TestV076_QuickSettingsDesiredHeightFor(t *testing.T) {
-	if got := QuickSettingsDesiredHeightFor(QSSafety, true, false, false); got != 190 {
-		t.Fatalf("MAS QSSafety height=%d, want 190", got)
+	if got := QuickSettingsDesiredHeightFor(QSSafety, true, false, false); got != 290 {
+		t.Fatalf("MAS QSSafety height=%d, want 290", got)
 	}
-	if got := QuickSettingsDesiredHeightFor(QSSafety, true, true, true); got != 190 {
-		t.Fatalf("MAS QSSafety with perm flag height=%d, want 190", got)
+	if got := QuickSettingsDesiredHeightFor(QSSafety, false, true, false); got != 290 {
+		t.Fatalf("Direct QSSafety without perm height=%d, want 290", got)
 	}
-	if got := QuickSettingsDesiredHeightFor(QSSafety, false, true, false); got != 396 {
-		t.Fatalf("Direct QSSafety without perm height=%d, want 396", got)
+	if got := QuickSettingsDesiredHeightWithConfirm(QSSafety, false, true, false, true); got != 354 {
+		t.Fatalf("Direct QSSafety confirming full_auto height=%d, want 354", got)
 	}
-	if got := QuickSettingsDesiredHeightFor(QSSafety, false, true, true); got != 452 {
-		t.Fatalf("Direct QSSafety with perm height=%d, want 452", got)
+	if got := QuickSettingsDesiredHeightFor(QSRoot, true, false, false); got != 424 {
+		t.Fatalf("MAS QSRoot height=%d, want 424", got)
 	}
-	if got := QuickSettingsDesiredHeightWithConfirm(QSSafety, false, true, false, true); got != 504 {
-		t.Fatalf("Direct QSSafety confirming full_auto height=%d, want 504", got)
+	if got := QuickSettingsDesiredHeightFor(QSRoot, false, true, false); got != 424 {
+		t.Fatalf("Direct QSRoot height=%d, want 424", got)
 	}
-	if got := QuickSettingsDesiredHeightWithConfirm(QSSafety, false, true, true, true); got != 560 {
-		t.Fatalf("Direct QSSafety perm + confirming full_auto height=%d, want 560", got)
-	}
-	if got := QuickSettingsDesiredHeightFor(QSRoot, true, false, false); got != 524 {
-		t.Fatalf("MAS QSRoot height=%d, want 524", got)
-	}
-	if got := QuickSettingsDesiredHeightFor(QSRoot, false, true, false); got != 648 {
-		t.Fatalf("Direct QSRoot height=%d, want 648", got)
-	}
-	if got := QuickSettingsDesiredHeightWithConfirm(QSRoot, false, true, false, true); got != 756 {
-		t.Fatalf("Direct QSRoot confirming full_auto height=%d, want 756", got)
-	}
-	if got := QuickSettingsDesiredHeightFor(QSAccess, false, false, false); got != 488 {
-		t.Fatalf("QSAccess without exec perm rows height=%d, want 488", got)
-	}
-	if got := QuickSettingsDesiredHeightFor(QSAccess, false, true, false); got != 556 {
-		t.Fatalf("QSAccess with exec perm rows height=%d, want 556", got)
-	}
-	if got := QuickSettingsDesiredHeightFor(QSAccess, true, true, false); got != 488 {
-		t.Fatalf("MAS QSAccess height=%d, want 488", got)
+	if got := QuickSettingsDesiredHeightFor(QSAccess, false, false, false); got != 284 {
+		t.Fatalf("QSAccess height=%d, want 284", got)
 	}
 }

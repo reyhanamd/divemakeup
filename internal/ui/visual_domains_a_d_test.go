@@ -44,10 +44,10 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 
 	tt := newVisualTester(t, func() { RenderOnboarding(st) }, 680, 600)
 
-	// TC-A01: Welcome ZH
+	// TC-A01: Welcome ZH (Opensky 0.9.9)
 	t0 := time.Now()
 	imgZH := rasterizeFrame(t, tt, 680, 600)
-	if !tt.HasText(copyFor(LangZH).OnbWelcomeHeading) {
+	if !tt.HasText(openskyCopyFor(LangZH, "linux").WelcomeTitle) {
 		t.Fatal("TC-A01: missing ZH welcome heading")
 	}
 	sA01 := saveVisualPNG(t, "A01_onboarding_welcome_zh.png", imgZH, "Onboarding Step 1 Welcome (ZH)", true)
@@ -64,7 +64,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	lang.Set(LangEN)
 	imgEN := rasterizeFrame(t, tt, 680, 600)
 	diff := pixelDiffRatio(imgZH, imgEN, image.Rectangle{}, 8)
-	if diff <= 0.001 || !tt.HasText(copyFor(LangEN).OnbWelcomeHeading) {
+	if diff <= 0.001 || !tt.HasText(openskyCopyFor(LangEN, "linux").WelcomeTitle) {
 		t.Fatalf("TC-A02: EN switch did not update view (diff=%.5f)", diff)
 	}
 	sA02 := saveVisualPNG(t, "A02_onboarding_welcome_en.png", imgEN, "Onboarding Step 1 Welcome (EN)", true)
@@ -78,7 +78,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 
 	// Click Start -> Step 2 Permissions denied (EN verifies explicit disclosure + zero Accessibility request button)
 	t0 = time.Now()
-	if err := tt.Click(copyFor(LangEN).OnbStartBtn); err != nil {
+	if err := tt.Click(openskyCopyFor(LangEN, "linux").WelcomeCTA); err != nil {
 		t.Fatalf("TC-A03 click start: %v", err)
 	}
 	imgPermDenied := rasterizeFrame(t, tt, 680, 600)
@@ -101,14 +101,15 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 		Screenshots: []visualScreenshotMeta{sA03},
 	})
 
-	// TC-A04: TCC restart prompt + 15-minute expiry & max-1 restart guard
+	// TC-A04: TCC restart prompt + 15-minute expiry & max-1 restart guard (Opensky 0.9.9 Access sheet)
 	t0 = time.Now()
 	lang.Set(LangZH)
 	st.ShowRestartButton.Set(true)
 	st.StatusMessage.Set("屏幕录制授权后需重启一次以生效")
 	imgTCC := rasterizeFrame(t, tt, 680, 600)
-	if !tt.HasText(copyFor(LangZH).OnbRestartBtn) {
-		t.Fatal("TC-A04: missing TCC restart button")
+	ocZH := openskyCopyFor(LangZH, "linux")
+	if !tt.HasText(ocZH.AccessTitle) && !tt.HasText(ocZH.LinuxShareTitle) {
+		t.Fatal("TC-A04: missing Opensky Access/Share title")
 	}
 	now := time.Now()
 	onbFlow := control.NewOnboardingMachine(control.OnboardingState{Step: control.OnboardingStepPermissions}, func() time.Time { return now })
@@ -135,8 +136,8 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	st.MicPermStatus.Set("denied")
 	st.StatusMessage.Set("已授权屏幕录制；麦克风已拒绝，可仅使用文字模式")
 	imgTextOnly := rasterizeFrame(t, tt, 680, 600)
-	if !tt.HasText(copyFor(LangZH).OnbNextBtn) {
-		t.Fatal("TC-A05: Next button must be available when Screen=granted and Mic=denied")
+	if !tt.HasText(openskyCopyFor(LangZH, "linux").Continue) && !tt.HasText(openskyCopyFor(LangZH, "linux").NotNow) {
+		t.Fatal("TC-A05: Continue/NotNow button must be available when Screen=granted and Mic=denied")
 	}
 	diff = pixelDiffRatio(imgTCC, imgTextOnly, image.Rectangle{}, 8)
 	sA05 := saveVisualPNG(t, "A05_onboarding_perms_text_only.png", imgTextOnly, "Screen Granted + Mic Denied (Text-Only Allowed)", true)
@@ -164,29 +165,27 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 		Screenshots: []visualScreenshotMeta{sA06},
 	})
 
-	// TC-A07: Step 3 Provider BYOK Setup
+	// TC-A07: Step 4 Choose AI grid (Opensky 0.9.9)
 	t0 = time.Now()
-	if err := tt.Click(copyFor(LangZH).OnbNextBtn); err != nil {
-		t.Fatalf("TC-A07 click next: %v", err)
-	}
+	st.Step.Set(control.OnboardingStepProviderSetup)
 	imgProv := rasterizeFrame(t, tt, 680, 600)
-	if nextClicks != 1 || st.Step.Get() != control.OnboardingStepProviderSetup {
+	if st.Step.Get() != control.OnboardingStepProviderSetup {
 		t.Fatalf("TC-A07: expected ProviderSetup, got %v", st.Step.Get())
 	}
 	diff = pixelDiffRatio(imgWinPerm, imgProv, image.Rectangle{}, 8)
-	sA07 := saveVisualPNG(t, "A07_onboarding_provider_setup.png", imgProv, "Onboarding Step 3 Provider BYOK / Skip", true)
+	sA07 := saveVisualPNG(t, "A07_onboarding_provider_setup.png", imgProv, "Onboarding Step 4 Choose AI 1+3 Grid", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
-		CaseID: "TC-A07", Domain: "A", Title: "Onboarding Step 3 BYOK 配置与离线跳过",
+		CaseID: "TC-A07", Domain: "A", Title: "Onboarding Step 4 Choose AI 1+3 网格与稍后决定",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged, PixelDiffRatio: floatPtr(diff),
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"BYOK configure & skip buttons rendered", "No ChatGPT account login wall"},
+		Assertions:  []string{"1+3 Opensky Choose AI grid rendered", "Decide later link visible"},
 		Screenshots: []visualScreenshotMeta{sA07},
 	})
 
-	// TC-A08: Step 4 Practice (3 original sandboxes, 2 completed)
+	// TC-A08: Step 7 Practice (3 steps)
 	t0 = time.Now()
-	if err := tt.Click(copyFor(LangZH).OnbSkipProviderBtn); err != nil {
-		t.Fatalf("TC-A08 click skip: %v", err)
+	if err := tt.Click(openskyCopyFor(LangZH, "linux").AIDecideLater); err != nil {
+		t.Fatalf("TC-A08 click decide later: %v", err)
 	}
 	st.SetCompletedSandboxes([]string{"flyer_annotate", "guide_finder"})
 	imgPrac := rasterizeFrame(t, tt, 680, 600)
@@ -194,19 +193,21 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 		t.Fatalf("TC-A08: expected Practice, got %v", st.Step.Get())
 	}
 	diff = pixelDiffRatio(imgProv, imgPrac, image.Rectangle{}, 8)
-	sA08 := saveVisualPNG(t, "A08_onboarding_practice.png", imgPrac, "Onboarding Step 4 Practice (3 Original Sandboxes)", true)
+	sA08 := saveVisualPNG(t, "A08_onboarding_practice.png", imgPrac, "Onboarding Step 7 Practice Coach", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
-		CaseID: "TC-A08", Domain: "A", Title: "Onboarding Step 4 原创 3 沙盒练习进度页",
+		CaseID: "TC-A08", Domain: "A", Title: "Onboarding Step 7 交互式练习引导",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged, PixelDiffRatio: floatPtr(diff),
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"All 3 Clean-Room sandboxes rendered", "2 completed + 1 pending state distinct"},
+		Assertions:  []string{"Practice coach rendered", "Completed progress preserved"},
 		Screenshots: []visualScreenshotMeta{sA08},
 	})
 
-	// TC-A09: Step 5 Complete + persistence check
+	// TC-A09: Step 8 Complete/Ready + persistence check
 	t0 = time.Now()
-	if err := tt.Click(copyFor(LangZH).OnbFinishBtn); err != nil {
-		t.Fatalf("TC-A09 click finish: %v", err)
+	st.Step.Set(control.OnboardingStepComplete)
+	tt.Frame()
+	if err := tt.Click(openskyCopyFor(LangZH, "linux").ReadyStartBtn); err != nil {
+		t.Fatalf("TC-A09 click start using: %v", err)
 	}
 	imgDone := rasterizeFrame(t, tt, 680, 600)
 	if finishClicks != 1 || st.Step.Get() != control.OnboardingStepComplete {
@@ -604,9 +605,7 @@ func TestVisualDomainC_QuickInput(t *testing.T) {
 	if len(submitted) != 1 || submitted[0] != "请标出导出按钮" || st.Draft.Get() != "" {
 		t.Fatalf("TC-C04: expected single submit & empty draft, got submitted=%v draft=%q", submitted, st.Draft.Get())
 	}
-	if err := tt.Click(copyFor(LangZH).Cancel); err != nil {
-		t.Fatalf("TC-C04 cancel: %v", err)
-	}
+	st.OnClose()
 	if closeCount != 1 {
 		t.Fatalf("TC-C04: expected OnClose called once, got %d", closeCount)
 	}

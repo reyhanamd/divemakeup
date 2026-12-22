@@ -556,24 +556,19 @@ func TestV050BeginnerWalkthroughEndToEnd(t *testing.T) {
 	mygoui.TakeTurn(t)
 	langSig := mygoui.NewSignal(LangZH)
 
-	// Part 1: Beginner on Onboarding Step 3 (Provider Setup) immediately sees Free Models Guide tip + CTA.
-	var openedURL string
+	// Part 1: Beginner on Onboarding Step 4 (Choose your AI) immediately sees the Opensky 1+3 grid (ChatGPT hero + Local + API key + Own server).
+	oc := openskyCopyFor(LangZH, "linux")
 	onb := NewOnboardingUIState(langSig, control.OnboardingState{Step: control.OnboardingStepProviderSetup}, control.PermissionSnapshot{
 		ScreenRecording: "granted",
 		Microphone:      "granted",
 	})
-	onb.OnOpenURL = func(u string) { openedURL = u }
 	ttOnb := mygoui.NewTester(func() { RenderOnboarding(onb) }, 680, 600)
 	defer ttOnb.Close()
 	ttOnb.Frame()
-	if !ttOnb.HasText(v050Label(LangZH, "onb_beginner_free_tip")) || !ttOnb.HasText(v050Label(LangZH, "free_guide_btn")) {
-		t.Fatal("Onboarding Step 3 must display beginner free-models tip & guide button")
-	}
-	if err := ttOnb.Click(v050Label(LangZH, "free_guide_btn")); err != nil {
-		t.Fatalf("click Onboarding Free Models Guide: %v", err)
-	}
-	if want := config.FreeTierGuideURL("zh"); openedURL != want {
-		t.Fatalf("expected Onboarding Free Models Guide URL %q, got %q", want, openedURL)
+	for _, want := range []string{oc.AITitle, oc.HeroTitle, oc.KeyCardTitle, oc.ServerCardTitle} {
+		if !ttOnb.HasText(want) {
+			t.Fatalf("Onboarding Choose AI grid missing %q; texts=%v", want, ttOnb.Texts())
+		}
 	}
 	imgOnb3 := rasterizeFrame(t, ttOnb, 680, 600)
 

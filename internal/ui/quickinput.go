@@ -23,7 +23,7 @@ const (
 	islandSheetBarHeight      = osBarHeight      // 42px exact Opensky v0.9.9 Bar height
 	islandSheetPadV           = 0                // Pixel-flush Night-Blue single object
 	islandSheetPermStripH     = 112
-	islandSheetNoAICardH      = 136
+	islandSheetNoAICardH      = 144
 	islandSheetRecoveryCardH  = 152
 	islandSheetReplyMinH      = 92
 	islandSheetReplyMaxH      = osBarHeight + osReplyMaxHeight + 24 // 42px Bar + <=262px scrollable body + padding
@@ -455,7 +455,6 @@ var (
 		s.Background(osSurfaceTop),
 		s.BorderWidth(1),
 		s.BorderColor(osLine),
-		s.Shadow(osShadowSurface),
 	)
 	quickInputFieldStyle = s.Of(
 		s.Grow(1),
@@ -1003,7 +1002,6 @@ func RenderQuickInput(state *QuickInputState) {
 		s.Height(s.Fill),
 		s.Radius(barRad),
 		s.Overflow(s.Clip),
-		s.Shadow(osShadowSurface),
 	).Draw(func(p *ui.Painter, r ui.Rect) {
 		osPaintNightBlueSurface(p, r, barRad, false)
 	}).OnHover(func(in bool) {
@@ -1244,6 +1242,7 @@ func RenderQuickInput(state *QuickInputState) {
 						state.AINotConnected.Set(false)
 					},
 					OnPrimary: func() {
+						state.AINotConnected.Set(false)
 						if state.OnConnectAI != nil {
 							state.OnConnectAI()
 							return
@@ -1265,7 +1264,21 @@ func RenderQuickInput(state *QuickInputState) {
 			target := normalizeExecPermTarget(state.ExecPermNeeded.Get())
 			lang := state.Lang.Get()
 			ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(8, 16, 12, 16)), s.Gap(8)).Children(func() {
-				ui.Text(execPermNeededDesc(lang, target)).Style(s.FontSize(osFontCaption), s.TextColor(osWarn))
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+					ui.Text(execPermNeededDesc(lang, target)).Style(s.FontSize(osFontCaption), s.TextColor(osWarn), s.Grow(1), s.MinWidth(0))
+					if state.OnDismissExecPerm != nil {
+						dismissLbl := v076For(lang).PermNeededBannerTitle + " · " + copyFor(lang).Cancel
+						ui.Box().Style(
+							s.Width(22), s.Height(22), s.Radius(11), s.NoShrink(true),
+							s.Align(s.Center), s.Justify(s.Center),
+							s.Cursor(s.CursorPointer), s.Hover(s.Background(osFillHover)),
+						).Label(dismissLbl).OnClick(func() {
+							state.OnDismissExecPerm()
+						}).Children(func() {
+							ui.Icon(osSVGClose).Style(s.Width(12), s.Height(12), s.TextColor(osText2))
+						})
+					}
+				})
 				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
 					renderExecPermButtons(lang, target, ActiveRadiusSpec(), true, state.OnOpenExecPermSettings, state.OnRetryEnableExec)
 				})

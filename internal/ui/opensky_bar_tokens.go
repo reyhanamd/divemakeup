@@ -41,33 +41,11 @@ const (
 	osSkyRingHex     = "#268bff"
 )
 
-// Opensky v0.9.9 color tokens (exact hex/RGBA parity across Light & Dark OS modes).
+// Opensky v0.9.9 shadow & gradient surfaces for Bar, Sheet, and Logo Badge
+// (reusing the canonical 27 os* color tokens declared in opensky_tokens.go).
 var (
-	osText          = s.Hex("#ffffff")
-	osText2         = s.RGBA(0xd3, 0xe3, 0xfa, 0.85) // #d3e3fad9
-	osText3         = s.RGBA(0xc9, 0xdc, 0xf8, 0.72) // #c9dcf8b8
-	osOnLight       = s.Hex("#0a2350")
-	osSurfaceTop    = s.RGBA(0x22, 0x36, 0x5f, 0.97) // #22365ff7
-	osSurfaceBottom = s.RGBA(0x10, 0x1c, 0x3a, 0.98) // #101c3afa
-	osSurfaceSolid  = s.Hex("#1a2a4d")
-	osWell          = s.RGBA(0x04, 0x10, 0x2c, 0.60) // #04102c99
-	osLine          = s.RGBA(0xff, 0xff, 0xff, 0.12) // #ffffff1f
-	osFill          = s.RGBA(0xff, 0xff, 0xff, 0.11) // #ffffff1c
-	osFillHover     = s.RGBA(0xff, 0xff, 0xff, 0.19) // #ffffff30
-	osPrimary       = s.Hex("#ffffff")
-	osAccent        = s.Hex("#1763e6")
-	osSky           = s.Hex("#268bff")
-	osIce           = s.Hex("#66d7ff")
-	osIndigo        = s.Hex("#3844df")
-	osOK            = s.Hex("#4fe0b0")
-	osWarn          = s.Hex("#ffc861")
-	osStop          = s.Hex("#ff8d85")               // Reserved STRICTLY for Recording & destructive options.
-	osOutline       = s.RGBA(0xff, 0xff, 0xff, 0.50) // #ffffff80
-	osOff           = s.Hex("#59637a")
-	osKeyFace       = s.Hex("#d7e7fa")
-	osKeySide       = s.Hex("#7f9fc6")
-	osShadowCol     = s.RGBA(0x02, 0x07, 0x15, 0.65) // #020715a6
-	osGlowCol       = s.RGBA(0x7c, 0xc4, 0xff, 0.50) // #7cc4ff80
+	osShadowCol = osShadow // #020715a6
+	osGlowCol   = osGlow   // #7cc4ff80
 
 	osShadowSurface = s.BoxShadow{
 		X:      0,

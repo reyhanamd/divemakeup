@@ -176,8 +176,8 @@ func TestApprovalWindowOptionsSafetyInvariants(t *testing.T) {
 	if opts.Position == nil {
 		t.Fatal("ApprovalWindowOptions must set explicit Position")
 	}
-	if opts.Vibrancy != mygo.VibrancyNone || opts.CornerRadius != int(approvalSheetRadius()) || !opts.Frameless {
-		t.Fatalf("352px Night-Blue approval sheet must keep VibrancyNone, Frameless=true, and platform CornerRadius=%d, got %v / %d / frameless=%v", int(approvalSheetRadius()), opts.Vibrancy, opts.CornerRadius, opts.Frameless)
+	if opts.Vibrancy != mygo.VibrancyNone || opts.CornerRadius != 0 || !opts.Frameless {
+		t.Fatalf("352px Night-Blue approval sheet must keep VibrancyNone, Frameless=true, and platform-safe CornerRadius=0, got %v / %d / frameless=%v", opts.Vibrancy, opts.CornerRadius, opts.Frameless)
 	}
 }
 

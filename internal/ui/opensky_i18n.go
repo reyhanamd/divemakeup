@@ -187,6 +187,11 @@ type openskySetupCopy struct {
 	ReadyChipTurnOn  string
 	ReadyOpenAtLogin string
 	ReadyStartBtn    string
+
+	// Localized platform brand labels
+	BrandBailian string
+	BrandDoubao  string
+	BrandZhipu   string
 }
 
 func openskyCopyFor(lang Language, goos string) openskySetupCopy {
@@ -365,6 +370,10 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			ReadyChipTurnOn:  "开启",
 			ReadyOpenAtLogin: "登录时自动打开",
 			ReadyStartBtn:    "开始使用 Dive Makeup",
+
+			BrandBailian: "百炼 Qwen",
+			BrandDoubao:  "豆包",
+			BrandZhipu:   "智谱",
 		}
 
 	case LangZHTW:
@@ -540,6 +549,10 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			ReadyChipTurnOn:  "開啟",
 			ReadyOpenAtLogin: "登入時自動開啟",
 			ReadyStartBtn:    "開始使用 Dive Makeup",
+
+			BrandBailian: "百煉 Qwen",
+			BrandDoubao:  "豆包",
+			BrandZhipu:   "智譜",
 		}
 
 	case LangKO:
@@ -715,6 +728,10 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			ReadyChipTurnOn:  "켜기",
 			ReadyOpenAtLogin: "로그인 시 열기",
 			ReadyStartBtn:    "Dive Makeup 시작하기",
+
+			BrandBailian: "Bailian",
+			BrandDoubao:  "Doubao",
+			BrandZhipu:   "Zhipu",
 		}
 
 	case LangJA:
@@ -820,6 +837,10 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			ReadyChipVoice: fmt.Sprintf("%s上の音声", comp), ReadyChipScreen: "画面アクセス",
 			ReadyChipTurnOn: "オンにする", ReadyOpenAtLogin: "ログイン時に開く",
 			ReadyStartBtn: "Dive Makeup を使う",
+
+			BrandBailian: "Bailian",
+			BrandDoubao:  "Doubao",
+			BrandZhipu:   "Zhipu",
 		}
 
 	case LangDE:
@@ -996,99 +1017,547 @@ func openskyCopyLatin(t openskyPlatformTerms, code string) openskySetupCopy {
 		ReadyChipTurnOn:  "Turn on",
 		ReadyOpenAtLogin: "Open at login",
 		ReadyStartBtn:    "Start using Dive Makeup",
+
+		BrandBailian: "Bailian",
+		BrandDoubao:  "Doubao",
+		BrandZhipu:   "Zhipu",
 	}
 
 	switch code {
 	case "de":
-		en.Back, en.Continue, en.Skip, en.NotNow = "Zurück", "Weiter", "Überspringen", "Nicht jetzt"
-		en.TryAgain, en.Cancel, en.Resume, en.Save, en.Connect = "Erneut versuchen", "Abbrechen", "Fortsetzen", "Speichern", "Verbinden"
-		en.WelcomeTitle = "Dein Computer,\nper Sprache"
-		en.WelcomeBody = "Sag, was du brauchst, oder tippe es. Dive Makeup sieht den Bildschirm und klickt für dich."
-		en.WelcomeCTA = "Dive Makeup einrichten"
-		en.MicTitle = "Dive Makeup zuhören lassen"
-		en.MicTurnOn = "Mikrofon einschalten"
-		en.MicSkip = "Ohne Sprache fortfahren"
-		en.VoiceTryTitle = "Sag „Nach unten scrollen“"
-		en.VoiceHeardTitle = "Verstanden"
-		en.AITitle = "Wähle deine KI"
-		en.AIDecideLater = "Später entscheiden"
-		en.HeroBadge = "Empfohlen"
-		en.HeroTitle = "ChatGPT nutzen"
-		en.LocalCardTitle = fmt.Sprintf("Auf %s behalten", t.Computer)
-		en.KeyCardTitle = "API-Schlüssel nutzen"
-		en.ServerCardTitle = "Eigenen Server verbinden"
-		en.KeyTitle = "API-Schlüssel einfügen"
-		en.ServerTitle = "Eigenen Server verbinden"
-		en.AccessTitle = "Hilfe auf dem Bildschirm"
-		en.AccessClickTitle = "Klicken und tippen"
-		en.AccessScreenTitle = "Bildschirm sehen"
-		en.AccessTurnOn = "Einschalten"
-		en.ShortcutTitle = "Überall aufrufen"
-		en.ReadyTitle = "Dive Makeup ist bereit"
-		en.ReadyOpenAtLogin = "Bei Anmeldung öffnen"
-		en.ReadyStartBtn = "Dive Makeup starten"
-		en.PracticeTryBtn = "Ausprobieren"
-		en.PracticeShotLabel = "Bild"
+		comp := "diesem Computer"
+		settings := t.SettingsApp
+		trayDock := "Taskleiste und Infobereich"
+		switch t.OS {
+		case "darwin":
+			comp = "diesem Mac"
+			trayDock = "Menüleiste und Dock"
+		case "windows":
+			comp = "diesem PC"
+		}
+		return openskySetupCopy{
+			Back: "Zurück", Continue: "Weiter", Skip: "Überspringen", NotNow: "Nicht jetzt",
+			TryAgain: "Erneut versuchen", Cancel: "Abbrechen", Resume: "Fortsetzen", Save: "Speichern", Connect: "Verbinden",
+
+			WelcomeTitle: "Dein Computer,\nper Sprache",
+			WelcomeBody:  "Sag, was du brauchst, oder tippe es. Dive Makeup sieht deinen Bildschirm und klickt für dich.",
+			WelcomeCTA:   "Dive Makeup einrichten",
+			Task1:        "Meine Screenshots in einen Ordner legen",
+			Task2:        "Dunkelmodus einschalten",
+			Task3:        "Wo habe ich mein Budget überschritten?",
+
+			MicTitle:         "Dive Makeup zuhören lassen",
+			MicBody:          fmt.Sprintf("Drücke den Knopf und wähle bei Nachfrage Erlauben. Deine Sprache wird direkt auf %s in Text umgewandelt.", comp),
+			MicTurnOn:        "Mikrofon einschalten",
+			MicSkip:          "Ohne Sprache fortfahren",
+			MicOffTitle:      "Mikrofon ist aus",
+			MicOffBody:       fmt.Sprintf("Schalte das Mikrofon für Dive Makeup in %s ein.", settings),
+			MicOffOpenBtn:    fmt.Sprintf("%s öffnen", settings),
+			LinuxVoiceTitle:  "Sprache braucht einen Schritt mehr",
+			LinuxVoiceBody:   "Lokales Whisper läuft auf diesem Linux-System noch nicht. Du kannst vorerst tippen.",
+			LinuxTypeInstead: "Vorerst tippen",
+
+			VoiceTryCardTitle: "Das kannst du sagen",
+			VoiceRow1Title:    "„Dunkelmodus einschalten“",
+			VoiceRow1Sub:      "Ändert eine Einstellung ohne langes Suchen.",
+			VoiceRow2Title:    "„Wo schalte ich Untertitel ein?“",
+			VoiceRow2Sub:      "Zeigt es dir direkt auf dem Bildschirm.",
+			VoiceRow3Title:    "„Wo habe ich mein Budget überschritten?“",
+			VoiceRow3Sub:      "Liest die Tabelle vor dir und erklärt sie.",
+			VoiceRow4Title:    "„Meine Screenshots in einen Ordner legen“",
+			VoiceRow4Sub:      "Räumt auf und fragt vorher nach.",
+			VoiceRow5Title:    "„Dieses Formular aus dem PDF ausfüllen“",
+			VoiceRow5Sub:      "Überträgt Angaben von einem Fenster ins andere.",
+			VoiceRow6Title:    "„Was bedeutet dieser Fehler?“",
+			VoiceRow6Sub:      "Erklärt es einfach und zeigt den nächsten Schritt.",
+			VoiceTryTitle:     "Sag „Nach unten scrollen“",
+			VoiceTryBody:      "Nur zu, Dive Makeup hört zu.",
+			VoiceTrySilent:    "Noch nichts gehört. Prüfe dein Mikrofon oder überspringe vorerst.",
+			VoiceHeardBar:     "Nach unten gescrollt",
+			VoiceHeardTitle:   "Verstanden",
+			VoiceHeardBody:    fmt.Sprintf("Das lief vollständig auf %s. Nichts wurde irgendwohin gesendet.", comp),
+			VoiceTryTapHint:   "Wähle die Karte aus, um das Scrollen zu testen.",
+
+			AITitle:         "Wähle deine KI",
+			AISub:           "Sie liest deinen Bildschirm und plant die Schritte. Du kannst jederzeit wechseln.",
+			AIDecideLater:   "Später entscheiden",
+			HeroBadge:       "Empfohlen",
+			HeroTitle:       "ChatGPT nutzen",
+			HeroSub:         "Melde dich mit deinem bestehenden Konto an. Anfragen zählen zu deinem Tarif.",
+			LocalCardTitle:  fmt.Sprintf("Auf %s behalten", comp),
+			LocalCardSub:    "Privat und kostenlos. Einmaliger Download mit 1,9 GB.",
+			KeyCardTitle:    "API-Schlüssel nutzen",
+			KeyCardSub:      "OpenAI, Google, OpenRouter, Vercel und mehr.",
+			ServerCardTitle: "Eigenen Server verbinden",
+			ServerCardSub:   "Im lokalen Netzwerk oder online, sofern OpenAI-kompatibel.",
+
+			ChatGPTTitle:      "ChatGPT wird verbunden",
+			ChatGPTSub:        "Melde dich auf der offiziellen OpenAI-Seite im Browser an. Dive Makeup sieht dein Passwort nie.",
+			ChatGPTStep1:      "Desktop-Connector hinzufügen",
+			ChatGPTStep1Sub:   "Schreibgeschützte Verbindung für Desktop-Schritte.",
+			ChatGPTStep2:      "Im Browser anmelden",
+			ChatGPTStep2Sub:   "OpenAI öffnet sich in deinem Standardbrowser.",
+			ChatGPTStep3:      "Standardmodell wählen",
+			ChatGPTStep3Sub:   "Wählt das beste Bildmodell deines Kontos.",
+			ChatGPTAdded:      "Hinzugefügt",
+			ChatGPTWaiting:    "Warte auf dich",
+			ChatGPTConnected:  "Verbunden",
+			ChatGPTDoneTitle:  "ChatGPT ist verbunden",
+			ChatGPTDoneSub:    "Das beste verfügbare Bildmodell wurde für dein Konto gewählt.",
+			ChatGPTSignInBtn:  "Im Browser anmelden",
+			ChatGPTOffTitle:   "Anmeldung wurde geschlossen",
+			ChatGPTOffBody:    "Nichts wurde geändert. Versuche es erneut oder wähle einen anderen Weg.",
+			ChatGPTChooseDiff: "Anderen Weg wählen",
+
+			LocalTitle:         fmt.Sprintf("Privat auf %s", comp),
+			LocalSub:           "Bildschirm und Sprache bleiben hier. Läuft nach dem Download offline.",
+			LocalMemLabel:      "Genug Arbeitsspeicher",
+			LocalMemNeeds:      "Benötigt 8 GB",
+			LocalDiskLabel:     "Genug Speicherplatz",
+			LocalDiskNeeds:     "Benötigt 3 GB frei",
+			LocalModelTitle:    "Qwen3-VL 2B",
+			LocalModelSub:      "Gut für Fragen und einfache Schritte. Längere Aufgaben meistert ChatGPT besser.",
+			LocalDownloadBtn:   "Herunterladen",
+			LocalContinueBgBtn: "Während des Downloads fortfahren",
+			LocalStoppedTitle:  "Download angehalten",
+			LocalStoppedBody:   "Bereits geladene Daten bleiben erhalten, sodass du fortsetzen kannst.",
+			LocalSpaceTitle:    "Nicht genug Speicherplatz",
+			LocalSpaceBody:     "Gib mindestens 3 GB frei und prüfe erneut oder wähle einen anderen Weg.",
+			LocalCheckAgainBtn: "Erneut prüfen",
+			LocalOfTotalFmt:    "%.1f von 1,9 GB",
+			LocalUseAnotherAI:  "Andere KI nutzen",
+			LocalOtherBackends: "Ollama / LM Studio verbinden",
+			LocalFreeSuffix:    "frei",
+
+			KeyTitle:          "API-Schlüssel einfügen",
+			KeySub:            "Dive Makeup erkennt den Anbieter und schlägt ein Modell vor. Mehr findest du in den Einstellungen.",
+			KeyPlaceholder:    "Schlüssel einfügen",
+			KeyWorksWith:      "Funktioniert mit Schlüsseln von",
+			KeyEncryptedFmt:   fmt.Sprintf("Verschlüsselt auf %s gespeichert. Wird nur an %%s gesendet, nie an uns.", comp),
+			KeyEncryptedGen:   fmt.Sprintf("Verschlüsselt auf %s gespeichert. Wird nur an den zugehörigen Dienst gesendet, nie an uns.", comp),
+			KeyWhichPrompt:    "Mehrere Dienste nutzen solche Schlüssel. Von welchem stammt deiner?",
+			KeyUnknownPrompt:  "Dieses Schlüsselpräfix wurde nicht erkannt. Prüfe die unterstützten Dienste unten.",
+			KeySuggestedBadge: "Empfohlen",
+			KeyModelLiveSub:   "Folgt live mit. Deine Sprache wird an diesen Dienst gesendet.",
+			KeyModelLocalSub:  fmt.Sprintf("Deine Sprache bleibt auf %s.", comp),
+
+			ServerTitle:        "Eigenen Server verbinden",
+			ServerSub:          "Alles mit OpenAI-API funktioniert, etwa Ollama, LM Studio oder vLLM.",
+			ServerURLPH:        "http://192.168.1.20:11434/v1",
+			ServerKeyPH:        "Schlüssel, nur falls dein Server einen braucht",
+			ServerPrivacy:      fmt.Sprintf("Bildschirm und Anfragen gehen nur an diese Adresse. Sprache bleibt auf %s.", comp),
+			ServerLANWarn:      "Diese lokale Adresse nutzt unverschlüsseltes HTTP. Prüfe, ob du diesem Netzwerk vertraust.",
+			ServerPublicHTTPEr: "Öffentliche Adressen müssen https:// nutzen. Reines http:// ist nur lokal oder im privaten Netz erlaubt.",
+			ServerDoneTitle:    "Server verbunden",
+			ServerDoneSub:      "Wähle ein Modell, das Screenshots lesen kann.",
+			ServerModelPH:      "Modellnamen eingeben",
+			ServerManualToggle: "Modellnamen eingeben",
+			ServerNoneTitle:    "Keine Antwort vom Server",
+			ServerNoneSub:      "Prüfe diese drei Punkte und versuche es erneut.",
+			ServerNoneCheck1:   "Prüfe, ob der Server läuft und der Port stimmt.",
+			ServerNoneCheck2:   fmt.Sprintf("Bestätige, dass %s diese Netzwerkadresse erreicht.", comp),
+			ServerNoneCheck3:   "Füge einen API-Schlüssel hinzu, falls der Server einen verlangt.",
+
+			AccessTitle:       "Hilfe auf dem Bildschirm",
+			AccessSub:         "macOS bittet um zwei Freigaben. Ziehe Dive Makeup in beide Listen und du bist fertig.",
+			AccessClickTitle:  "Klicken und tippen",
+			AccessClickSub:    "Nur wenn du um etwas bittest",
+			AccessScreenTitle: "Bildschirm sehen",
+			AccessScreenSub:   "Um die richtige Taste zu finden und das Ergebnis zu prüfen",
+			AccessTurnOn:      "Einschalten",
+			AccessOpenBtn:     fmt.Sprintf("%s öffnen", settings),
+			AccessDragTitle:   "Ziehe Dive Makeup in die Liste",
+			AccessDragBody:    "Damit wird „Klicken und tippen“ aktiviert. Du kannst auch auf + klicken.",
+			AccessRevealBtn:   "Im Finder zeigen",
+			AccessDoneTitle:   "Beide Freigaben sind aktiv",
+			AccessDoneSub:     "Drücke jederzeit Esc, um sofort zu stoppen.",
+			LinuxShareTitle:   "Bildschirm teilen",
+			LinuxShareSub:     "GNOME Wayland öffnet einen Dialog für Bildschirmansicht und Steuerung.",
+			LinuxShareBtn:     "Bildschirm teilen",
+
+			ShortcutTitle:     "Überall aufrufen",
+			ShortcutSubFmt:    "Drücke %s und %s zusammen.",
+			ShortcutDoneTitle: "Tastenkürzel bereit",
+			ShortcutDoneSub:   "Drücke es jederzeit, um Dive Makeup zu öffnen.",
+
+			Practice1Title:    "Sag „Dunkelmodus einschalten“",
+			Practice1Sub:      "Das passiert auf deinem echten Computer und lässt sich leicht rückgängig machen.",
+			Practice2Title:    "Sag „Wie mache ich Text größer?“",
+			Practice2Sub:      "Es zeigt auf die richtige Stelle und lässt dich klicken.",
+			Practice3Title:    "Sag „Meine Screenshots in einen Ordner legen“",
+			Practice3Sub:      "Es fragt dich, bevor etwas verschoben wird.",
+			PracticeDone:      "Dieser Schritt ist erledigt",
+			PracticeTryBtn:    "Ausprobieren",
+			PracticeShotLabel: "Bild",
+
+			ReadyTitle:       "Dive Makeup ist bereit",
+			ReadySubFmt:      fmt.Sprintf("Drücke %%s, wann immer du es brauchst. Es liegt auch in %s.", trayDock),
+			ReadyChipVoice:   fmt.Sprintf("Sprache auf %s", comp),
+			ReadyChipScreen:  "Bildschirmzugriff",
+			ReadyChipTurnOn:  "Einschalten",
+			ReadyOpenAtLogin: "Bei Anmeldung öffnen",
+			ReadyStartBtn:    "Dive Makeup starten",
+
+			BrandBailian: "Bailian",
+			BrandDoubao:  "Doubao",
+			BrandZhipu:   "Zhipu",
+		}
 	case "es":
-		en.Back, en.Continue, en.Skip, en.NotNow = "Atrás", "Continuar", "Omitir", "Ahora no"
-		en.TryAgain, en.Cancel, en.Resume, en.Save, en.Connect = "Reintentar", "Cancelar", "Reanudar", "Guardar", "Conectar"
-		en.WelcomeTitle = "Tu equipo,\npor voz"
-		en.WelcomeBody = "Di lo que necesitas o escríbelo. Dive Makeup ve tu pantalla y hace clic por ti."
-		en.WelcomeCTA = "Configurar Dive Makeup"
-		en.MicTitle = "Deja que Dive Makeup te escuche"
-		en.MicTurnOn = "Activar micrófono"
-		en.MicSkip = "Continuar sin voz"
-		en.VoiceTryTitle = "Di “Bajar”"
-		en.VoiceHeardTitle = "Te ha escuchado"
-		en.AITitle = "Elige tu IA"
-		en.AIDecideLater = "Decidir luego"
-		en.HeroBadge = "Ideal para la mayoría"
-		en.HeroTitle = "Usar ChatGPT"
-		en.LocalCardTitle = fmt.Sprintf("Mantener en %s", t.Computer)
-		en.KeyCardTitle = "Usar clave de API"
-		en.ServerCardTitle = "Conectar tu servidor"
-		en.KeyTitle = "Pega tu clave de API"
-		en.ServerTitle = "Conectar tu servidor"
-		en.AccessTitle = "Permite ayuda en pantalla"
-		en.AccessClickTitle = "Hacer clic y escribir"
-		en.AccessScreenTitle = "Ver tu pantalla"
-		en.AccessTurnOn = "Activar"
-		en.ShortcutTitle = "Ábrelo desde cualquier sitio"
-		en.ReadyTitle = "Dive Makeup está listo"
-		en.ReadyOpenAtLogin = "Abrir al iniciar sesión"
-		en.ReadyStartBtn = "Empezar a usar Dive Makeup"
-		en.PracticeTryBtn = "Probar"
-		en.PracticeShotLabel = "Captura"
+		comp := "este equipo"
+		settings := t.SettingsApp
+		trayDock := "la bandeja y la barra de tareas"
+		switch t.OS {
+		case "darwin":
+			comp = "este Mac"
+			trayDock = "la barra de menús y el Dock"
+		case "windows":
+			comp = "este PC"
+		}
+		return openskySetupCopy{
+			Back: "Atrás", Continue: "Continuar", Skip: "Omitir", NotNow: "Ahora no",
+			TryAgain: "Reintentar", Cancel: "Cancelar", Resume: "Reanudar", Save: "Guardar", Connect: "Conectar",
+
+			WelcomeTitle: "Tu equipo,\npor voz",
+			WelcomeBody:  "Di lo que necesitas o escríbelo. Dive Makeup ve tu pantalla y hace clic por ti.",
+			WelcomeCTA:   "Configurar Dive Makeup",
+			Task1:        "Pon mis capturas en una carpeta",
+			Task2:        "Activa el modo oscuro",
+			Task3:        "¿Dónde me pasé del presupuesto?",
+
+			MicTitle:         "Deja que Dive Makeup te escuche",
+			MicBody:          fmt.Sprintf("Pulsa el botón y elige Permitir cuando el sistema lo pida. Tu voz se convierte en texto en %s.", comp),
+			MicTurnOn:        "Activar micrófono",
+			MicSkip:          "Continuar sin voz",
+			MicOffTitle:      "El micrófono está desactivado",
+			MicOffBody:       fmt.Sprintf("Activa el interruptor del micrófono para Dive Makeup en %s.", settings),
+			MicOffOpenBtn:    fmt.Sprintf("Abrir %s", settings),
+			LinuxVoiceTitle:  "La voz necesita un paso adicional",
+			LinuxVoiceBody:   "Whisper local aún no se ejecuta en este escritorio Linux. Por ahora puedes escribir.",
+			LinuxTypeInstead: "Escribir por ahora",
+
+			VoiceTryCardTitle: "Cosas que puedes decir",
+			VoiceRow1Title:    "“Activa el modo oscuro”",
+			VoiceRow1Sub:      "Cambia un ajuste sin buscarlo.",
+			VoiceRow2Title:    "“¿Dónde activo los subtítulos?”",
+			VoiceRow2Sub:      "Te lo señala directamente en la pantalla.",
+			VoiceRow3Title:    "“¿Dónde me pasé del presupuesto?”",
+			VoiceRow3Sub:      "Lee la hoja que tienes abierta y te la explica.",
+			VoiceRow4Title:    "“Pon mis capturas en una carpeta”",
+			VoiceRow4Sub:      "Ordena y pregunta antes de mover nada.",
+			VoiceRow5Title:    "“Rellena este formulario desde el PDF”",
+			VoiceRow5Sub:      "Copia datos de una ventana a otra.",
+			VoiceRow6Title:    "“¿Qué significa este error?”",
+			VoiceRow6Sub:      "Te lo explica con palabras sencillas y qué hacer luego.",
+			VoiceTryTitle:     "Di “Bajar”",
+			VoiceTryBody:      "Adelante, te está escuchando.",
+			VoiceTrySilent:    "Aún no te oye. Revisa tu micrófono u omite por ahora.",
+			VoiceHeardBar:     "Desplazado hacia abajo",
+			VoiceHeardTitle:   "Te ha escuchado",
+			VoiceHeardBody:    fmt.Sprintf("Todo ocurrió en %s. No se envió nada a ningún sitio.", comp),
+			VoiceTryTapHint:   "Selecciona la tarjeta para probar el desplazamiento.",
+
+			AITitle:         "Elige tu IA",
+			AISub:           "Lee tu pantalla y prepara los pasos. Puedes cambiar cuando quieras.",
+			AIDecideLater:   "Decidir luego",
+			HeroBadge:       "Ideal para la mayoría",
+			HeroTitle:       "Usar ChatGPT",
+			HeroSub:         "Inicia sesión con tu cuenta actual. Las solicitudes cuentan en tu plan.",
+			LocalCardTitle:  fmt.Sprintf("Mantener en %s", comp),
+			LocalCardSub:    "Privado y gratuito. Una sola descarga de 1,9 GB.",
+			KeyCardTitle:    "Usar clave de API",
+			KeyCardSub:      "OpenAI, Google, OpenRouter, Vercel y más.",
+			ServerCardTitle: "Conectar tu servidor",
+			ServerCardSub:   "En tu red o en línea, si es compatible con OpenAI.",
+
+			ChatGPTTitle:      "Conectando ChatGPT",
+			ChatGPTSub:        "Inicia sesión en la página oficial de OpenAI en tu navegador. Dive Makeup nunca ve tu contraseña.",
+			ChatGPTStep1:      "Añadir conector de escritorio",
+			ChatGPTStep1Sub:   "Puente de solo lectura para pasos en el escritorio.",
+			ChatGPTStep2:      "Iniciar sesión en el navegador",
+			ChatGPTStep2Sub:   "OpenAI se abre en tu navegador predeterminado.",
+			ChatGPTStep3:      "Elegir modelo predeterminado",
+			ChatGPTStep3Sub:   "Elige el mejor modelo de visión de tu cuenta.",
+			ChatGPTAdded:      "Añadido",
+			ChatGPTWaiting:    "Esperándote",
+			ChatGPTConnected:  "Conectado",
+			ChatGPTDoneTitle:  "ChatGPT está conectado",
+			ChatGPTDoneSub:    "Se eligió el mejor modelo de visión disponible para tu cuenta.",
+			ChatGPTSignInBtn:  "Iniciar sesión en el navegador",
+			ChatGPTOffTitle:   "Se cerró el inicio de sesión",
+			ChatGPTOffBody:    "No cambió nada. Reintenta o elige otra opción.",
+			ChatGPTChooseDiff: "Elegir otra opción",
+
+			LocalTitle:         fmt.Sprintf("Privado en %s", comp),
+			LocalSub:           "Tu pantalla y tu voz se quedan aquí. Funciona sin conexión tras descargarse.",
+			LocalMemLabel:      "Memoria suficiente",
+			LocalMemNeeds:      "Necesita 8 GB",
+			LocalDiskLabel:     "Espacio suficiente",
+			LocalDiskNeeds:     "Necesita 3 GB libres",
+			LocalModelTitle:    "Qwen3-VL 2B",
+			LocalModelSub:      "Útil para preguntas y pasos simples. ChatGPT rinde mejor en tareas largas.",
+			LocalDownloadBtn:   "Descargar",
+			LocalContinueBgBtn: "Continuar mientras descarga",
+			LocalStoppedTitle:  "Descarga detenida",
+			LocalStoppedBody:   "Lo que ya se descargó se guarda para poder reanudar.",
+			LocalSpaceTitle:    "No hay suficiente espacio",
+			LocalSpaceBody:     "Libera al menos 3 GB y vuelve a comprobar o elige otra opción.",
+			LocalCheckAgainBtn: "Comprobar de nuevo",
+			LocalOfTotalFmt:    "%.1f de 1,9 GB",
+			LocalUseAnotherAI:  "Usar otra IA",
+			LocalOtherBackends: "Conectar Ollama / LM Studio",
+			LocalFreeSuffix:    "libres",
+
+			KeyTitle:          "Pega tu clave de API",
+			KeySub:            "Dive Makeup detecta el proveedor y sugiere un modelo. Encontrarás más en Ajustes.",
+			KeyPlaceholder:    "Pega una clave",
+			KeyWorksWith:      "Funciona con claves de",
+			KeyEncryptedFmt:   fmt.Sprintf("Cifrada en %s. Solo se envía a %%s, nunca a nosotros.", comp),
+			KeyEncryptedGen:   fmt.Sprintf("Cifrada en %s. Solo se envía al servicio correspondiente, nunca a nosotros.", comp),
+			KeyWhichPrompt:    "Varios servicios usan claves como esta. ¿De cuál es la tuya?",
+			KeyUnknownPrompt:  "No se reconoció ese prefijo de clave. Revisa los servicios compatibles abajo.",
+			KeySuggestedBadge: "Sugerido",
+			KeyModelLiveSub:   "Sigue la conversación en directo. Tu voz se envía a este servicio.",
+			KeyModelLocalSub:  fmt.Sprintf("Tu voz se queda en %s.", comp),
+
+			ServerTitle:        "Conectar tu servidor",
+			ServerSub:          "Cualquier servidor compatible con la API de OpenAI sirve, como Ollama, LM Studio o vLLM.",
+			ServerURLPH:        "http://192.168.1.20:11434/v1",
+			ServerKeyPH:        "Clave, solo si tu servidor la requiere",
+			ServerPrivacy:      fmt.Sprintf("Tu pantalla y tus solicitudes van solo a esta dirección. La voz se queda en %s.", comp),
+			ServerLANWarn:      "Esta dirección de red local usa HTTP sin cifrar. Asegúrate de confiar en esta red.",
+			ServerPublicHTTPEr: "Las direcciones públicas deben usar https://. http:// solo se permite en hosts locales o privados.",
+			ServerDoneTitle:    "Servidor conectado",
+			ServerDoneSub:      "Elige un modelo que pueda leer capturas de pantalla.",
+			ServerModelPH:      "Escribe un nombre de modelo",
+			ServerManualToggle: "Escribir el nombre del modelo",
+			ServerNoneTitle:    "Sin respuesta del servidor",
+			ServerNoneSub:      "Revisa estas tres cosas y vuelve a intentarlo.",
+			ServerNoneCheck1:   "Asegúrate de que el servidor esté activo y el puerto coincida.",
+			ServerNoneCheck2:   fmt.Sprintf("Confirma que %s pueda alcanzar esta dirección de red.", comp),
+			ServerNoneCheck3:   "Añade una clave de API si el servidor la exige.",
+
+			AccessTitle:       "Permite ayuda en pantalla",
+			AccessSub:         "macOS pide activar dos permisos. Arrastra Dive Makeup a cada lista y listo.",
+			AccessClickTitle:  "Hacer clic y escribir",
+			AccessClickSub:    "Solo cuando pides algo",
+			AccessScreenTitle: "Ver tu pantalla",
+			AccessScreenSub:   "Para encontrar el botón correcto y comprobar su trabajo",
+			AccessTurnOn:      "Activar",
+			AccessOpenBtn:     fmt.Sprintf("Abrir %s", settings),
+			AccessDragTitle:   "Arrastra Dive Makeup a la lista",
+			AccessDragBody:    "Esto activa “Hacer clic y escribir”. También puedes pulsar el botón +.",
+			AccessRevealBtn:   "Mostrar en el Finder",
+			AccessDoneTitle:   "Ambos permisos están activos",
+			AccessDoneSub:     "Pulsa Esc en cualquier momento para detenerlo al instante.",
+			LinuxShareTitle:   "Compartir tu pantalla",
+			LinuxShareSub:     "GNOME Wayland abre un solo diálogo del sistema para ver y controlar la pantalla.",
+			LinuxShareBtn:     "Compartir pantalla",
+
+			ShortcutTitle:     "Ábrelo desde cualquier sitio",
+			ShortcutSubFmt:    "Pulsa %s y %s a la vez.",
+			ShortcutDoneTitle: "Atajo listo",
+			ShortcutDoneSub:   "Púlsalo en cualquier momento para abrir Dive Makeup.",
+
+			Practice1Title:    "Di “Activa el modo oscuro”",
+			Practice1Sub:      "Esto ocurre en tu equipo real y es fácil de deshacer.",
+			Practice2Title:    "Di “¿Cómo agrando el texto?”",
+			Practice2Sub:      "Te señala el lugar correcto y te deja hacer clic.",
+			Practice3Title:    "Di “Pon mis capturas en una carpeta”",
+			Practice3Sub:      "Te pregunta antes de mover nada.",
+			PracticeDone:      "Este paso está hecho",
+			PracticeTryBtn:    "Probar",
+			PracticeShotLabel: "Captura",
+
+			ReadyTitle:       "Dive Makeup está listo",
+			ReadySubFmt:      fmt.Sprintf("Pulsa %%s cuando lo necesites. También está en %s.", trayDock),
+			ReadyChipVoice:   fmt.Sprintf("Voz en %s", comp),
+			ReadyChipScreen:  "Acceso a pantalla",
+			ReadyChipTurnOn:  "Activar",
+			ReadyOpenAtLogin: "Abrir al iniciar sesión",
+			ReadyStartBtn:    "Empezar a usar Dive Makeup",
+
+			BrandBailian: "Bailian",
+			BrandDoubao:  "Doubao",
+			BrandZhipu:   "Zhipu",
+		}
 	case "fr":
-		en.Back, en.Continue, en.Skip, en.NotNow = "Retour", "Continuer", "Passer", "Plus tard"
-		en.TryAgain, en.Cancel, en.Resume, en.Save, en.Connect = "Réessayer", "Annuler", "Reprendre", "Enregistrer", "Connecter"
-		en.WelcomeTitle = "Votre ordinateur,\nà la voix"
-		en.WelcomeBody = "Dites ce que vous voulez ou tapez-le. Dive Makeup voit votre écran et clique pour vous."
-		en.WelcomeCTA = "Configurer Dive Makeup"
-		en.MicTitle = "Laisser Dive Makeup vous entendre"
-		en.MicTurnOn = "Activer le microphone"
-		en.MicSkip = "Continuer sans voix"
-		en.VoiceTryTitle = "Dites « Faire défiler »"
-		en.VoiceHeardTitle = "C’est entendu"
-		en.AITitle = "Choisissez votre IA"
-		en.AIDecideLater = "Décider plus tard"
-		en.HeroBadge = "Recommandé"
-		en.HeroTitle = "Utiliser ChatGPT"
-		en.LocalCardTitle = fmt.Sprintf("Garder sur %s", t.Computer)
-		en.KeyCardTitle = "Utiliser une clé API"
-		en.ServerCardTitle = "Connecter votre serveur"
-		en.KeyTitle = "Collez votre clé API"
-		en.ServerTitle = "Connecter votre serveur"
-		en.AccessTitle = "Autoriser l’aide à l’écran"
-		en.AccessClickTitle = "Cliquer et saisir"
-		en.AccessScreenTitle = "Voir votre écran"
-		en.AccessTurnOn = "Activer"
-		en.ShortcutTitle = "L’appeler partout"
-		en.ReadyTitle = "Dive Makeup est prêt"
-		en.ReadyOpenAtLogin = "Ouvrir à la connexion"
-		en.ReadyStartBtn = "Commencer avec Dive Makeup"
-		en.PracticeTryBtn = "Essayer"
-		en.PracticeShotLabel = "Capture"
+		comp := "cet ordinateur"
+		settings := t.SettingsApp
+		trayDock := "la zone de notification et la barre des tâches"
+		switch t.OS {
+		case "darwin":
+			comp = "ce Mac"
+			trayDock = "la barre des menus et le Dock"
+		case "windows":
+			comp = "ce PC"
+		}
+		return openskySetupCopy{
+			Back: "Retour", Continue: "Continuer", Skip: "Passer", NotNow: "Plus tard",
+			TryAgain: "Réessayer", Cancel: "Annuler", Resume: "Reprendre", Save: "Enregistrer", Connect: "Connecter",
+
+			WelcomeTitle: "Votre ordinateur,\nà la voix",
+			WelcomeBody:  "Dites ce que vous voulez ou tapez-le. Dive Makeup voit votre écran et clique pour vous.",
+			WelcomeCTA:   "Configurer Dive Makeup",
+			Task1:        "Mettre mes captures dans un dossier",
+			Task2:        "Activer le mode sombre",
+			Task3:        "Où ai-je dépassé le budget ?",
+
+			MicTitle:         "Laisser Dive Makeup vous entendre",
+			MicBody:          fmt.Sprintf("Appuyez sur le bouton puis choisissez Autoriser lorsque le système le demande. Votre voix est transcrite sur %s.", comp),
+			MicTurnOn:        "Activer le microphone",
+			MicSkip:          "Continuer sans voix",
+			MicOffTitle:      "Le microphone est désactivé",
+			MicOffBody:       fmt.Sprintf("Activez le microphone pour Dive Makeup dans %s.", settings),
+			MicOffOpenBtn:    fmt.Sprintf("Ouvrir %s", settings),
+			LinuxVoiceTitle:  "La voix nécessite une étape de plus",
+			LinuxVoiceBody:   "Whisper local ne tourne pas encore sur ce bureau Linux. Vous pouvez taper pour l’instant.",
+			LinuxTypeInstead: "Taper pour l’instant",
+
+			VoiceTryCardTitle: "Ce que vous pouvez dire",
+			VoiceRow1Title:    "« Activer le mode sombre »",
+			VoiceRow1Sub:      "Change un réglage sans le chercher.",
+			VoiceRow2Title:    "« Où activer les sous-titres ? »",
+			VoiceRow2Sub:      "Vous le montre directement à l’écran.",
+			VoiceRow3Title:    "« Où ai-je dépassé le budget ? »",
+			VoiceRow3Sub:      "Lit le tableau affiché et vous l’explique.",
+			VoiceRow4Title:    "« Mettre mes captures dans un dossier »",
+			VoiceRow4Sub:      "Range vos fichiers et vérifie avant de déplacer.",
+			VoiceRow5Title:    "« Remplir ce formulaire depuis le PDF »",
+			VoiceRow5Sub:      "Copie les informations d’une fenêtre à l’autre.",
+			VoiceRow6Title:    "« Que signifie cette erreur ? »",
+			VoiceRow6Sub:      "L’explique simplement et indique la suite.",
+			VoiceTryTitle:     "Dites « Faire défiler »",
+			VoiceTryBody:      "Allez-y, Dive Makeup écoute.",
+			VoiceTrySilent:    "Pas encore entendu. Vérifiez votre micro ou passez pour l’instant.",
+			VoiceHeardBar:     "Défilement effectué",
+			VoiceHeardTitle:   "C’est entendu",
+			VoiceHeardBody:    fmt.Sprintf("Tout s’est exécuté sur %s. Rien n’a été envoyé.", comp),
+			VoiceTryTapHint:   "Sélectionnez la carte pour tester le défilement.",
+
+			AITitle:         "Choisissez votre IA",
+			AISub:           "Elle lit votre écran et prépare les étapes. Vous pouvez changer à tout moment.",
+			AIDecideLater:   "Décider plus tard",
+			HeroBadge:       "Recommandé",
+			HeroTitle:       "Utiliser ChatGPT",
+			HeroSub:         "Connectez-vous avec votre compte existant. Les requêtes comptent dans votre forfait.",
+			LocalCardTitle:  fmt.Sprintf("Garder sur %s", comp),
+			LocalCardSub:    "Privé et gratuit. Un seul téléchargement de 1,9 Go.",
+			KeyCardTitle:    "Utiliser une clé API",
+			KeyCardSub:      "OpenAI, Google, OpenRouter, Vercel et plus.",
+			ServerCardTitle: "Connecter votre serveur",
+			ServerCardSub:   "Sur votre réseau ou en ligne, compatible OpenAI.",
+
+			ChatGPTTitle:      "Connexion à ChatGPT",
+			ChatGPTSub:        "Connectez-vous sur la page officielle d’OpenAI dans votre navigateur. Dive Makeup ne voit jamais votre mot de passe.",
+			ChatGPTStep1:      "Ajouter le connecteur bureau",
+			ChatGPTStep1Sub:   "Pont en lecture seule pour les actions bureau.",
+			ChatGPTStep2:      "Se connecter dans le navigateur",
+			ChatGPTStep2Sub:   "OpenAI s’ouvre dans votre navigateur par défaut.",
+			ChatGPTStep3:      "Choisir le modèle par défaut",
+			ChatGPTStep3Sub:   "Sélectionne le meilleur modèle vision de votre compte.",
+			ChatGPTAdded:      "Ajouté",
+			ChatGPTWaiting:    "En attente",
+			ChatGPTConnected:  "Connecté",
+			ChatGPTDoneTitle:  "ChatGPT est connecté",
+			ChatGPTDoneSub:    "Le meilleur modèle vision disponible a été sélectionné.",
+			ChatGPTSignInBtn:  "Se connecter dans le navigateur",
+			ChatGPTOffTitle:   "La connexion a été fermée",
+			ChatGPTOffBody:    "Rien n’a changé. Réessayez ou choisissez une autre méthode.",
+			ChatGPTChooseDiff: "Choisir une autre méthode",
+
+			LocalTitle:         fmt.Sprintf("Privé sur %s", comp),
+			LocalSub:           "Votre écran et votre voix restent ici. Fonctionne hors ligne après téléchargement.",
+			LocalMemLabel:      "Mémoire suffisante",
+			LocalMemNeeds:      "8 Go requis",
+			LocalDiskLabel:     "Espace suffisant",
+			LocalDiskNeeds:     "3 Go libres requis",
+			LocalModelTitle:    "Qwen3-VL 2B",
+			LocalModelSub:      "Idéal pour les questions et étapes simples. ChatGPT gère mieux les tâches longues.",
+			LocalDownloadBtn:   "Télécharger",
+			LocalContinueBgBtn: "Continuer pendant le téléchargement",
+			LocalStoppedTitle:  "Téléchargement interrompu",
+			LocalStoppedBody:   "Les données déjà téléchargées sont conservées pour reprendre.",
+			LocalSpaceTitle:    "Espace insuffisant",
+			LocalSpaceBody:     "Libérez au moins 3 Go, puis vérifiez à nouveau ou choisissez une autre option.",
+			LocalCheckAgainBtn: "Vérifier à nouveau",
+			LocalOfTotalFmt:    "%.1f sur 1,9 Go",
+			LocalUseAnotherAI:  "Utiliser une autre IA",
+			LocalOtherBackends: "Connecter Ollama / LM Studio",
+			LocalFreeSuffix:    "libres",
+
+			KeyTitle:          "Collez votre clé API",
+			KeySub:            "Dive Makeup identifie le fournisseur et propose un modèle. Plus d’options dans Réglages.",
+			KeyPlaceholder:    "Coller une clé",
+			KeyWorksWith:      "Compatible avec les clés de",
+			KeyEncryptedFmt:   fmt.Sprintf("Chiffrée sur %s. Envoyée uniquement à %%s, jamais à nous.", comp),
+			KeyEncryptedGen:   fmt.Sprintf("Chiffrée sur %s. Envoyée uniquement au service concerné, jamais à nous.", comp),
+			KeyWhichPrompt:    "Plusieurs services utilisent ce format. De lequel vient votre clé ?",
+			KeyUnknownPrompt:  "Ce préfixe de clé n’a pas été reconnu. Vérifiez les services compatibles ci-dessous.",
+			KeySuggestedBadge: "Suggéré",
+			KeyModelLiveSub:   "Suit en direct. Votre voix est envoyée à ce service.",
+			KeyModelLocalSub:  fmt.Sprintf("Votre voix reste sur %s.", comp),
+
+			ServerTitle:        "Connecter votre serveur",
+			ServerSub:          "Tout service compatible API OpenAI fonctionne, comme Ollama, LM Studio ou vLLM.",
+			ServerURLPH:        "http://192.168.1.20:11434/v1",
+			ServerKeyPH:        "Clé, seulement si votre serveur en demande une",
+			ServerPrivacy:      fmt.Sprintf("Votre écran et vos requêtes vont uniquement à cette adresse. La voix reste sur %s.", comp),
+			ServerLANWarn:      "Cette adresse locale utilise HTTP en clair. Assurez-vous de faire confiance à ce réseau.",
+			ServerPublicHTTPEr: "Les adresses publiques doivent utiliser https://. http:// est réservé aux réseaux locaux ou privés.",
+			ServerDoneTitle:    "Serveur connecté",
+			ServerDoneSub:      "Choisissez un modèle capable de lire des captures d’écran.",
+			ServerModelPH:      "Saisir un nom de modèle",
+			ServerManualToggle: "Saisir le nom du modèle",
+			ServerNoneTitle:    "Aucune réponse du serveur",
+			ServerNoneSub:      "Vérifiez ces trois points puis réessayez.",
+			ServerNoneCheck1:   "Assurez-vous que le serveur fonctionne et que le port correspond.",
+			ServerNoneCheck2:   fmt.Sprintf("Confirmez que %s peut joindre cette adresse.", comp),
+			ServerNoneCheck3:   "Ajoutez une clé API si le serveur l’exige.",
+
+			AccessTitle:       "Autoriser l’aide à l’écran",
+			AccessSub:         "macOS demande deux autorisations. Glissez Dive Makeup dans chaque liste.",
+			AccessClickTitle:  "Cliquer et saisir",
+			AccessClickSub:    "Uniquement quand vous demandez quelque chose",
+			AccessScreenTitle: "Voir votre écran",
+			AccessScreenSub:   "Pour trouver le bon bouton et vérifier le résultat",
+			AccessTurnOn:      "Activer",
+			AccessOpenBtn:     fmt.Sprintf("Ouvrir %s", settings),
+			AccessDragTitle:   "Glissez Dive Makeup dans la liste",
+			AccessDragBody:    "Cela active « Cliquer et saisir ». Vous pouvez aussi utiliser le bouton +.",
+			AccessRevealBtn:   "Afficher dans le Finder",
+			AccessDoneTitle:   "Les deux autorisations sont actives",
+			AccessDoneSub:     "Appuyez sur Échap à tout moment pour arrêter immédiatement.",
+			LinuxShareTitle:   "Partager votre écran",
+			LinuxShareSub:     "GNOME Wayland ouvre une seule boîte de dialogue pour la vue et le contrôle.",
+			LinuxShareBtn:     "Partager l’écran",
+
+			ShortcutTitle:     "L’appeler partout",
+			ShortcutSubFmt:    "Appuyez sur %s et %s ensemble.",
+			ShortcutDoneTitle: "Raccourci prêt",
+			ShortcutDoneSub:   "Appuyez dessus à tout moment pour ouvrir Dive Makeup.",
+
+			Practice1Title:    "Dites « Activer le mode sombre »",
+			Practice1Sub:      "Cela se produit sur votre ordinateur réel et se réinitialise facilement.",
+			Practice2Title:    "Dites « Comment agrandir le texte ? »",
+			Practice2Sub:      "Il indique le bon endroit et vous laisse cliquer.",
+			Practice3Title:    "Dites « Mettre mes captures dans un dossier »",
+			Practice3Sub:      "Il vous demande avant de déplacer quoi que ce soit.",
+			PracticeDone:      "Cette étape est terminée",
+			PracticeTryBtn:    "Essayer",
+			PracticeShotLabel: "Capture",
+
+			ReadyTitle:       "Dive Makeup est prêt",
+			ReadySubFmt:      fmt.Sprintf("Appuyez sur %%s dès que vous en avez besoin. Il est aussi dans %s.", trayDock),
+			ReadyChipVoice:   fmt.Sprintf("Voix sur %s", comp),
+			ReadyChipScreen:  "Accès à l’écran",
+			ReadyChipTurnOn:  "Activer",
+			ReadyOpenAtLogin: "Ouvrir à la connexion",
+			ReadyStartBtn:    "Commencer avec Dive Makeup",
+
+			BrandBailian: "Bailian",
+			BrandDoubao:  "Doubao",
+			BrandZhipu:   "Zhipu",
+		}
 	}
 	return en
 }

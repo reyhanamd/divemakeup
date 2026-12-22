@@ -88,9 +88,9 @@ func TestLiveBarCompactIslandMiniOrbRMSAndDesiredSize(t *testing.T) {
 	lb.MicRMS.Set(0.0)
 	tt.Frame()
 	imgLow := tt.Image()
-	sendRect, ok := tt.Find(copyFor(LangZH).Stop)
+	sendRect, ok := tt.Find(v0711Label(LangZH, "voice_tap_to_send"))
 	if !ok {
-		t.Fatalf("expected Stop button while listening on compact LiveBar; texts=%v", tt.Texts())
+		t.Fatalf("expected active voice button while listening on compact LiveBar; texts=%v", tt.Texts())
 	}
 	if micRect.Y != sendRect.Y || micRect.W != sendRect.W || micRect.H != sendRect.H {
 		t.Fatalf("right action slot geometry changed! micRect=%+v sendRect=%+v", micRect, sendRect)

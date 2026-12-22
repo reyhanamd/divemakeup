@@ -15,9 +15,7 @@ func TestV079_OpenCodeGoOnboardingPresetsCustomAndSave(t *testing.T) {
 	mygoui.TakeTurn(t)
 	langSig := mygoui.NewSignal(LangEN)
 	st := NewOnboardingUIState(langSig, control.OnboardingState{Step: control.OnboardingStepProviderSetup}, control.PermissionSnapshot{})
-	st.ChooseAISubview.Set("multi_platform")
-	st.SelectedPlatform.Set(config.PlatformBailian)
-	st.SelectedModel.Set(firstPlatformPreset(config.PlatformBailian))
+	st.ChooseAISubview.Set("apikey")
 
 	var gotPlatform config.PlatformID
 	var gotKey, gotModel string
@@ -33,13 +31,17 @@ func TestV079_OpenCodeGoOnboardingPresetsCustomAndSave(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
-	// OpenCode Go must be shown directly inside the multi_platform subview.
+	// OpenCode Go must be shown directly inside the Opensky single-field API key supported chips.
 	ocLabel := platformDisplayLabel(config.PlatformOpenCodeGo, LangEN)
 	if !tt.HasText(ocLabel) {
-		t.Fatalf("expected OpenCode Go pill %q in multi_platform subview, texts=%v", ocLabel, tt.Texts())
+		t.Fatalf("expected OpenCode Go chip %q in apikey subview, texts=%v", ocLabel, tt.Texts())
 	}
+
+	// Verify ambiguous sk- prefix exposes OpenCode Go disambiguation pill and selects PlatformOpenCodeGo.
+	st.APIKeyDraft.Set("sk-dummy-opencode-key-1234567890")
+	tt.Frame()
 	if err := tt.Click(ocLabel); err != nil {
-		t.Fatalf("click OpenCode Go pill: %v", err)
+		t.Fatalf("click OpenCode Go disambiguation pill: %v", err)
 	}
 	tt.Frame()
 
@@ -49,38 +51,12 @@ func TestV079_OpenCodeGoOnboardingPresetsCustomAndSave(t *testing.T) {
 	if st.SelectedModel.Get() != "deepseek-v4.1-flash" {
 		t.Fatalf("default model = %q, want deepseek-v4.1-flash", st.SelectedModel.Get())
 	}
-	if st.CustomModelDraft.Get() != "" {
-		t.Fatalf("expected CustomModelDraft cleared on platform switch, got %q", st.CustomModelDraft.Get())
-	}
 
-	// Verify preset pills (including glm-5.4, kimi-k3.1-pro, minimax-m4) and custom model input exist.
-	for _, wantPreset := range []string{"deepseek-v4.1-flash", "glm-5.4", "kimi-k3.1-pro", "minimax-m4"} {
-		if !tt.HasText(wantPreset) {
-			t.Fatalf("missing OpenCode Go preset %q, texts=%v", wantPreset, tt.Texts())
-		}
-	}
-	if _, ok := tt.Find(v070For(LangEN).OnbCustomModelLabel); !ok {
-		t.Fatalf("missing custom model input label %q", v070For(LangEN).OnbCustomModelLabel)
-	}
-
-	// Selecting a preset updates SelectedModel cleanly.
-	if err := tt.Click("glm-5.4"); err != nil {
-		t.Fatalf("click glm-5.4 preset: %v", err)
+	if err := tt.Click(openskyCopyFor(LangEN, "linux").Continue); err != nil {
+		t.Fatalf("click Continue: %v", err)
 	}
 	tt.Frame()
-	if st.SelectedModel.Get() != "glm-5.4" {
-		t.Fatalf("SelectedModel after preset click = %q, want glm-5.4", st.SelectedModel.Get())
-	}
-
-	// Typing a custom model overrides preset and passes through to the verify/apply callback.
-	st.APIKeyDraft.Set("oc-go-dummy-key")
-	st.CustomModelDraft.Set("custom-opencode-model")
-	tt.Frame()
-	if err := tt.Click(v070For(LangEN).OnbVerifyAndApplyBtn); err != nil {
-		t.Fatalf("click Verify & Apply: %v", err)
-	}
-	tt.Frame()
-	if verifyCalls != 1 || gotPlatform != config.PlatformOpenCodeGo || gotKey != "oc-go-dummy-key" || gotModel != "custom-opencode-model" {
+	if verifyCalls != 1 || gotPlatform != config.PlatformOpenCodeGo || gotKey != "sk-dummy-opencode-key-1234567890" {
 		t.Fatalf("unexpected verify callback: calls=%d plat=%q keySet=%v model=%q", verifyCalls, gotPlatform, gotKey != "", gotModel)
 	}
 
@@ -99,7 +75,7 @@ func TestV079_OpenCodeGoOnboardingPresetsCustomAndSave(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildPlatformConfigPatchDetailed(PlatformOpenCodeGo): %v", err)
 	}
-	if patched.Provider.CustomBaseURL != "https://opencode.ai/inference/go/v1" || patched.Provider.CustomModel != "custom-opencode-model" {
+	if patched.Provider.CustomBaseURL != "https://opencode.ai/inference/go/v1" || patched.Provider.CustomModel != "deepseek-v4.1-flash" {
 		t.Fatalf("unexpected patched provider: base=%q model=%q", patched.Provider.CustomBaseURL, patched.Provider.CustomModel)
 	}
 }

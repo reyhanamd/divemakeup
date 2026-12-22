@@ -1999,7 +1999,7 @@ func ApprovalWindowOptions(m *ApprovalModel) mygo.WindowOptions {
 		Panel:                  true,
 		Frameless:              true,
 		Transparent:            true,
-		CornerRadius:           int(approvalSheetRadius()),
+		CornerRadius:           0,
 		DisableResize:          true,
 		ConsumeActivationClick: true,
 		Content:                ui.View(func() { RenderApproval(m) }),
@@ -2955,8 +2955,20 @@ func runPersistentApprovalUI(client *ipc.Client, logger *slog.Logger) {
 		}
 
 		go func() {
+			voiceCh := client.VoiceIntents()
 			for {
 				select {
+				case vi, ok := <-voiceCh:
+					if !ok {
+						voiceCh = nil
+						continue
+					}
+					viCopy := vi
+					w.Update(func() {
+						if coord.hasActive() && !coord.isSending() && w.IsVisible() {
+							model.ApplyVoiceIntent(viCopy)
+						}
+					})
 				case ch, ok := <-client.Challenges():
 					if !ok {
 						quitting.Store(true)
