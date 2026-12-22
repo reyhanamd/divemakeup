@@ -234,7 +234,7 @@ func osRenderSwitch(sig *ui.Signal[bool], label string, onToggle func(bool)) {
 	if sig == nil {
 		return
 	}
-	ui.Box().Style(
+	sw := ui.Box().Style(
 		s.Width(36),
 		s.Height(21),
 		s.Radius(11),
@@ -260,6 +260,11 @@ func osRenderSwitch(sig *ui.Signal[bool], label string, onToggle func(bool)) {
 		if onToggle != nil {
 			onToggle(next)
 		}
+	})
+	ui.Watch(func() bool {
+		return sig.Get()
+	}, func(_, _ bool) {
+		sw.Repaint()
 	})
 }
 

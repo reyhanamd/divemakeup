@@ -561,13 +561,22 @@ func renderOpenskySkyBackdrop(state *OnboardingUIState) {
 	}
 	sk := state.sky
 
-	ui.Box().Style(
+	skyBox := ui.Box().Style(
 		s.Position(s.Absolute),
 		s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
 	).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
 		alt := sk.altSig.Get()
 		reduceTransparency := state.ReduceTransparency != nil && state.ReduceTransparency.Get()
 		paintOpenskySkyScene(p, r, alt, reduceTransparency)
+	})
+	ui.Watch(func() float64 {
+		rt := 0.0
+		if state.ReduceTransparency != nil && state.ReduceTransparency.Get() {
+			rt = 10.0
+		}
+		return sk.altSig.Get() + rt
+	}, func(_, _ float64) {
+		skyBox.Repaint()
 	})
 }
 

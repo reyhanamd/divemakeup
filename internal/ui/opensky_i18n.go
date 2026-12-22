@@ -217,6 +217,10 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			comp = "这台 PC"
 			settings = "Windows 设置"
 		}
+		compPad := comp
+		if strings.HasSuffix(comp, "Mac") || strings.HasSuffix(comp, "PC") {
+			compPad = comp + " "
+		}
 		return openskySetupCopy{
 			Back: "返回", Continue: "继续", Skip: "跳过", NotNow: "暂不",
 			TryAgain: "重试", Cancel: "取消", Resume: "继续下载", Save: "保存", Connect: "连接",
@@ -229,7 +233,7 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			Task3:        "我在哪里超预算了？",
 
 			MicTitle:         "让 Dive Makeup 听见你",
-			MicBody:          fmt.Sprintf("按下按钮，在系统询问时选择允许。你的语音会在%s上直接转为文字。", comp),
+			MicBody:          fmt.Sprintf("按下按钮，在系统询问时选择允许。你的语音会在%s上直接转为文字。", compPad),
 			MicTurnOn:        "开启麦克风",
 			MicSkip:          "先不用语音",
 			MicOffTitle:      "麦克风当前已关闭",
@@ -257,7 +261,7 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			VoiceTrySilent:    "还没有听到声音。请检查麦克风，或先跳过。",
 			VoiceHeardBar:     "已向下滚动",
 			VoiceHeardTitle:   "它听见你了",
-			VoiceHeardBody:    fmt.Sprintf("刚才全程都在%s上完成，没有发送到任何地方。", comp),
+			VoiceHeardBody:    fmt.Sprintf("刚才全程都在%s上完成，没有发送到任何地方。", compPad),
 			VoiceTryTapHint:   "点击卡片也可以模拟“向下滚动”。",
 
 			AITitle:         "选择你的 AI",
@@ -266,7 +270,7 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			HeroBadge:       "适合大多数人",
 			HeroTitle:       "使用 ChatGPT",
 			HeroSub:         "直接登录已有账号。请求计入你的订阅额度。",
-			LocalCardTitle:  fmt.Sprintf("保存在%s本地", comp),
+			LocalCardTitle:  fmt.Sprintf("保存在%s本地", compPad),
 			LocalCardSub:    "私密且免费。只需下载一次 1.9 GB。",
 			KeyCardTitle:    "使用 API 密钥",
 			KeyCardSub:      "支持 OpenAI、Google、OpenRouter、Vercel 等。",
@@ -291,7 +295,7 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			ChatGPTOffBody:    "刚才没有改动任何设置。你可以重试或换一种方式。",
 			ChatGPTChooseDiff: "换一种方式",
 
-			LocalTitle:         fmt.Sprintf("在%s上本地运行", comp),
+			LocalTitle:         fmt.Sprintf("在%s上本地运行", compPad),
 			LocalSub:           "你的屏幕和语音都会留在这里。下载完成后可离线使用。",
 			LocalMemLabel:      "内存充足",
 			LocalMemNeeds:      "需要 8 GB",
@@ -342,7 +346,7 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			ServerNoneTitle:    "服务器没有响应",
 			ServerNoneSub:      "请先检查这三件事，然后重试。",
 			ServerNoneCheck1:   "服务是否已启动，地址和端口是否正确。",
-			ServerNoneCheck2:   fmt.Sprintf("%s与服务器是否在同一网络。", comp),
+			ServerNoneCheck2:   fmt.Sprintf("%s与服务器是否在同一网络。", compPad),
 			ServerNoneCheck3:   "是否需要填写访问密钥。",
 
 			AccessTitle:       "让 Dive Makeup 在屏幕上帮忙",
@@ -379,7 +383,7 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 
 			ReadyTitle:         "Dive Makeup 已准备就绪",
 			ReadySubFmt:        fmt.Sprintf("需要时按 %%s 即可打开。它也在你的%s中。", trayDock),
-			ReadyChipVoice:     fmt.Sprintf("%s本地语音", comp),
+			ReadyChipVoice:     fmt.Sprintf("%s本地语音", compPad),
 			ReadyChipScreen:    "屏幕权限",
 			ReadyChipTurnOn:    "开启",
 			ReadyChipVoiceOff:  "语音：开启",
