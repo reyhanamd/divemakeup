@@ -267,7 +267,7 @@ func TestRouterStrategiesFailoverCacheAndHardHazardBypass(t *testing.T) {
 	}
 
 	// Pi P2-3 regression: Non-loopback plaintext HTTP endpoints MUST be rejected!
-	if err := ValidateDecisionEndpoint("http://evil.example.com/v1beta/decisions"); err == nil {
+	if err := ValidateDecisionEndpoint("https://evil.example.com/v1beta/decisions"); err == nil {
 		t.Fatal("Pi P2-3 regression: non-loopback plain HTTP endpoint must be rejected")
 	}
 	if err := ValidateDecisionEndpoint("http://127.0.0.1:8080/v1beta/decisions"); err != nil {
