@@ -270,6 +270,7 @@ func TestM15SecurityAndFaultMatrixS01ToS16(t *testing.T) {
 		// S06: Visual digest drift between proposal and approval submission -> rejected INSIDE dispatchMu!
 		curDigest.Store("sha256:v2-drifted")
 		if err := appClient.Call(ctx, ipc.MsgApprovalDecision, ipc.ApprovalDecisionPayload{
+			Origin:      domain.OriginPhysicalPointer,
 			ChallengeID: ch.ChallengeID, ChallengeNonce: ch.ChallengeNonce, Epoch: ch.Epoch, Approved: true, SubmittedAtUnix: time.Now().UnixMilli(),
 		}, nil); err == nil || !strings.Contains(err.Error(), ErrTargetVerification.Error()) {
 			t.Fatalf("S06 failed: visual digest drift must fail closed, got %v", err)
@@ -289,6 +290,7 @@ func TestM15SecurityAndFaultMatrixS01ToS16(t *testing.T) {
 		ch2 := <-appClient.Challenges()
 		curStartNano.Store(2000) // Same PID/WindowID, different process start timestamp!
 		if err := appClient.Call(ctx, ipc.MsgApprovalDecision, ipc.ApprovalDecisionPayload{
+			Origin:      domain.OriginPhysicalPointer,
 			ChallengeID: ch2.ChallengeID, ChallengeNonce: ch2.ChallengeNonce, Epoch: ch2.Epoch, Approved: true, SubmittedAtUnix: time.Now().UnixMilli(),
 		}, nil); err == nil || !strings.Contains(err.Error(), ErrTargetVerification.Error()) {
 			t.Fatalf("S05 failed: PID reuse (changed ProcessStartUnixNano) must fail closed, got %v", err)
@@ -307,6 +309,7 @@ func TestM15SecurityAndFaultMatrixS01ToS16(t *testing.T) {
 		ch3 := <-appClient.Challenges()
 		var decResp ipc.ProposalResponse
 		if err := appClient.Call(ctx, ipc.MsgApprovalDecision, ipc.ApprovalDecisionPayload{
+			Origin:      domain.OriginPhysicalPointer,
 			ChallengeID: ch3.ChallengeID, ChallengeNonce: ch3.ChallengeNonce, Epoch: ch3.Epoch, Approved: true, SubmittedAtUnix: time.Now().UnixMilli(),
 		}, &decResp); err != nil || decResp.Result.Outcome != domain.OutcomeVerified {
 			t.Fatalf("expected verified approved execution, got resp=%+v err=%v", decResp, err)

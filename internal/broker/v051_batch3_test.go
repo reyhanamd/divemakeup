@@ -71,6 +71,7 @@ func TestV051Batch3ActionFocusWindowDedicatedVerification(t *testing.T) {
 		t.Fatalf("expected ActionFocusWindow to mint approval challenge, got res=%+v err=%v", res, err)
 	}
 	subRes, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    prompt.ChallengeID,
 		ChallengeNonce: prompt.ChallengeNonce,
 		Epoch:          prompt.Epoch,

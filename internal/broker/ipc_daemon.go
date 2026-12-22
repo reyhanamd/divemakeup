@@ -49,6 +49,7 @@ type DaemonConfig struct {
 	OnApprovalConnected  func(pid int)
 	OnApprovalDisconnect func(pid int)
 	OnUIPIDUpdated       func(pid int)
+	OnVoiceIntent        func(ipc.ApprovalVoiceIntentPayload)
 	OnShutdown           func() // Invoked strictly AFTER MsgBrokerShutdown response writes or on RoleLauncher disconnect.
 }
 
@@ -73,6 +74,7 @@ type Daemon struct {
 	onApprovalConnected  func(int)
 	onApprovalDisconnect func(int)
 	onUIPIDUpdated       func(int)
+	onVoiceIntent        func(ipc.ApprovalVoiceIntentPayload)
 	onShutdown           func()
 }
 
@@ -107,6 +109,7 @@ func NewDaemon(cfg DaemonConfig) (*Daemon, error) {
 		onApprovalConnected:  cfg.OnApprovalConnected,
 		onApprovalDisconnect: cfg.OnApprovalDisconnect,
 		onUIPIDUpdated:       cfg.OnUIPIDUpdated,
+		onVoiceIntent:        cfg.OnVoiceIntent,
 		onShutdown:           cfg.OnShutdown,
 	}
 
@@ -157,6 +160,12 @@ func NewDaemon(cfg DaemonConfig) (*Daemon, error) {
 			Lang:                 prompt.Lang,
 			CurrentSafetyMode:    prompt.CurrentSafetyMode,
 			ExpiresAtUnix:        prompt.ExpiresAt.UTC().UnixMilli(),
+			VoiceAllowPermitted:  prompt.VoiceAllowPermitted,
+			QuestionHeading:      prompt.QuestionHeading,
+			CancelVerb:           prompt.CancelVerb,
+			TimeoutMs:            prompt.TimeoutMs,
+			CropPreviewPNG:       prompt.CropPreviewPNG,
+			ObservationID:        prompt.ObservationID,
 		}
 		if err := d.server.PushApprovalChallenge(payload); err != nil {
 			// Fail closed immediately if approval push could not be delivered.
@@ -832,10 +841,39 @@ func (d *Daemon) handleIPC(ctx context.Context, vp ipc.VerifiedPrincipal, msgTyp
 		}
 		return nil, nil
 
+	case ipc.MsgApprovalVoiceIntent:
+		if vp.Role != domain.RoleLauncher {
+			return nil, ipc.ErrForbiddenRole
+		}
+		var req ipc.ApprovalVoiceIntentPayload
+		if err := decodeStrictPayload(payload, &req); err != nil {
+			return nil, fmt.Errorf("broker: decode approval voice intent: %w", err)
+		}
+		dec := strings.ToLower(strings.TrimSpace(req.Decision))
+		if dec != "allow" && dec != "deny" {
+			return nil, errors.New("broker: approval voice intent decision must be allow or deny")
+		}
+		req.Decision = dec
+		if req.TimestampUnixMs <= 0 {
+			req.TimestampUnixMs = time.Now().UTC().UnixMilli()
+		}
+		handled, err := d.broker.ApplyVoiceIntent(vp, req)
+		if err != nil {
+			return nil, err
+		}
+		if dec == "allow" && d.onVoiceIntent != nil {
+			d.onVoiceIntent(req)
+		}
+		return map[string]any{"ok": true, "handled": handled, "decision": dec}, nil
+
 	case ipc.MsgApprovalDecision:
 		var req ipc.ApprovalDecisionPayload
 		if err := decodeStrictPayload(payload, &req); err != nil {
 			return nil, fmt.Errorf("broker: decode approval decision: %w", err)
+		}
+		// Fail-closed Origin enforcement (ASK-6 / Codex P0-1 / Pi P0-1): reject empty or unknown Origin over IPC.
+		if !req.Origin.IsValid() {
+			return nil, ErrVoiceApprovalForbidden
 		}
 		if d.onApprovalEnd != nil {
 			d.onApprovalEnd()
@@ -846,6 +884,7 @@ func (d *Daemon) handleIPC(ctx context.Context, vp ipc.VerifiedPrincipal, msgTyp
 			Epoch:          req.Epoch,
 			Approved:       req.Approved,
 			SetSafetyMode:  req.SetSafetyMode,
+			Origin:         req.Origin,
 			SubmittedAt:    time.UnixMilli(req.SubmittedAtUnix).UTC(),
 		})
 		if err != nil {

@@ -45,6 +45,10 @@ func main() {
 
 // run encapsulates the launcher lifecycle so all deferred cleanups ALWAYS execute before process exit (Codex P2-05).
 func run() int {
+	filteredArgs := filterLaunchArgs(os.Args[1:])
+	if len(filteredArgs) > 0 && (filteredArgs[0] == "cli" || filteredArgs[0] == "--opensky-cli" || filteredArgs[0] == "-opensky-cli") {
+		return runOpenskyCLI(filteredArgs[1:], defaultCLIDeps())
+	}
 	fs := flag.NewFlagSet("dive-launcher", flag.ContinueOnError)
 	langFlag := fs.String("lang", "", "Optional UI language override: zh or en (empty follows saved config)")
 	configFlag := fs.String("config", "", "Optional path to config.json")
@@ -69,7 +73,7 @@ func run() int {
 	versionFlag := fs.Bool("version", false, "Print Dive Makeup version and exit")
 	reapPGIDFlag := fs.Int("internal-reap-pgid", 0, "Internal parent-death guardian for managed local inference child")
 	restoreCursorsFlag := fs.Bool("restore-system-cursors", false, "Restore Windows system cursors via SPI_SETCURSORS and exit")
-	if err := fs.Parse(filterLaunchArgs(os.Args[1:])); err != nil {
+	if err := fs.Parse(filteredArgs); err != nil {
 		if err == flag.ErrHelp {
 			return 0
 		}

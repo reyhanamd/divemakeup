@@ -339,6 +339,7 @@ func TestBrokerDesktopApprovalReVerification(t *testing.T) {
 		}
 		prompt := <-prompts
 		subRes, subErr := b.SubmitApproval(ctx, approver, ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,
@@ -379,6 +380,7 @@ func TestBrokerDesktopApprovalReVerification(t *testing.T) {
 		dispRev = 2
 		mu.Unlock()
 		_, subErr := b.SubmitApproval(ctx, approver, ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,

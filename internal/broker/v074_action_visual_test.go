@@ -152,6 +152,7 @@ func TestActionVisualAllPhasesZeroSecretAndEpochFencing(t *testing.T) {
 	go func() {
 		defer close(doneCh)
 		_, _ = b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    p.ChallengeID,
 			ChallengeNonce: p.ChallengeNonce,
 			Epoch:          p.Epoch,
@@ -214,6 +215,7 @@ func TestActionVisualAllPhasesZeroSecretAndEpochFencing(t *testing.T) {
 	prevSeq = avDragPend.Seq
 
 	if _, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    p.ChallengeID,
 		ChallengeNonce: p.ChallengeNonce,
 		Epoch:          p.Epoch,
@@ -261,6 +263,7 @@ func TestActionVisualAllPhasesZeroSecretAndEpochFencing(t *testing.T) {
 	go func() {
 		defer close(doneClick)
 		_, _ = b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    p.ChallengeID,
 			ChallengeNonce: p.ChallengeNonce,
 			Epoch:          p.Epoch,
@@ -541,6 +544,7 @@ func TestActionVisualUnknownHotkeyNeverEchoedOverBrokerStatus(t *testing.T) {
 	p := lastPrompt
 	pMu.Unlock()
 	if _, err := b2.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    p.ChallengeID,
 		ChallengeNonce: p.ChallengeNonce,
 		Epoch:          p.Epoch,
@@ -622,6 +626,7 @@ func TestActionVisualPostApprovalFailCancelAndExpiryTransitionToDenied(t *testin
 
 	failVerify.Store(true)
 	if _, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    p.ChallengeID,
 		ChallengeNonce: p.ChallengeNonce,
 		Epoch:          p.Epoch,
@@ -843,6 +848,7 @@ func TestActionVisualExecutionFailureNotCompletedAndNonPointerCenterAndDisplayID
 			p := lastPrompt
 			promptMu.Unlock()
 			_, _ = b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+				Origin:         OriginPhysicalPointer,
 				ChallengeID:    p.ChallengeID,
 				ChallengeNonce: p.ChallengeNonce,
 				Epoch:          p.Epoch,

@@ -96,6 +96,7 @@ func TestV053CoordinateLessScrollAuthoritativeResolutionBeforeApproval(t *testin
 	}
 	if res.ApprovalRequired {
 		subRes, sErr := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,
@@ -157,6 +158,7 @@ func TestV053PostApprovalStrictFreshnessAndNonPointerCancel(t *testing.T) {
 		}
 		clock = now.Add(100 * time.Millisecond) // approval accepted at +100ms
 		subRes, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,
@@ -199,6 +201,7 @@ func TestV053PostApprovalStrictFreshnessAndNonPointerCancel(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
 			_, sErr := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+				Origin:         OriginPhysicalPointer,
 				ChallengeID:    prompt.ChallengeID,
 				ChallengeNonce: prompt.ChallengeNonce,
 				Epoch:          prompt.Epoch,
@@ -257,6 +260,7 @@ func TestV053PostApprovalStrictFreshnessAndNonPointerCancel(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
 			_, sErr := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+				Origin:         OriginPhysicalPointer,
 				ChallengeID:    prompt.ChallengeID,
 				ChallengeNonce: prompt.ChallengeNonce,
 				Epoch:          prompt.Epoch,

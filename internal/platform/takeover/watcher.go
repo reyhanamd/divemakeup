@@ -68,8 +68,12 @@ type Options struct {
 	// ExpectedSourceTag is an auxiliary correlation tag ONLY used while SetAutomationActive(true)
 	// is active (never trusted as sole proof of identity). Escape keys ALWAYS trigger takeover.
 	ExpectedSourceTag uint64
-	OnHealthChange    func(healthy bool)
-	NowFn             func() time.Time
+	// MouseMode optionally overrides the initial mouse mode ("coexist" or "strict").
+	MouseMode string
+	// LinuxMouseSensitivity optionally initializes Linux pause sensitivity ("easily", "normal", "less").
+	LinuxMouseSensitivity string
+	OnHealthChange        func(healthy bool)
+	NowFn                 func() time.Time
 }
 
 // monitorStatus captures granular OS listener liveness reported by the native runner.
@@ -142,6 +146,14 @@ type Watcher struct {
 	automationActive         atomic.Bool
 	automationGraceUntilNano atomic.Int64  // monotonic offset from baseTime in ns for 250ms post-automation async OS tap drain; -1 when unset
 	mouseMode                atomic.Uint32 // 0 = MouseModeStrict (default), 1 = MouseModeCoexist
+	linuxSensitivity         atomic.Uint32 // 0 = easily (default), 1 = normal, 2 = less
+
+	linuxSensMu         sync.Mutex
+	linuxDriftActive    bool
+	linuxDriftAnchor    domain.Point
+	linuxDriftStartedAt time.Time
+	linuxDriftLastAt    time.Time
+	linuxDriftLastPt    domain.Point
 
 	mouseButtonHeld          atomic.Bool
 	mouseButtonHeldCount     atomic.Int32
@@ -215,7 +227,130 @@ func newWithRunner(runner nativeRunner, opts Options) *Watcher {
 	w.lastBeatOffsetNano.Store(-1)
 	w.mouseButtonHeldSinceNano.Store(-1)
 	w.automationGraceUntilNano.Store(-1)
+	if strings.TrimSpace(opts.MouseMode) != "" {
+		w.SetMouseMode(ParseMouseMode(opts.MouseMode))
+	}
+	w.SetLinuxMouseSensitivity(opts.LinuxMouseSensitivity)
 	return w
+}
+
+const (
+	linuxSensEasily uint32 = 0
+	linuxSensNormal uint32 = 1
+	linuxSensLess   uint32 = 2
+)
+
+// LinuxSensitivityThresholds defines the Spec §6.4 Linux pause-on-move limits.
+type LinuxSensitivityThresholds struct {
+	Level             string
+	DuringClickMaxPx  float64
+	BeforeClickMaxPx  float64
+	SlowDriftMaxPx    float64
+	SlowDriftMaxSpeed float64 // px/s
+}
+
+// GetLinuxSensitivityThresholds returns exact Spec §6.4 thresholds for "easily", "normal", or "less".
+func GetLinuxSensitivityThresholds(level string) LinuxSensitivityThresholds {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "normal":
+		return LinuxSensitivityThresholds{
+			Level:            "normal",
+			DuringClickMaxPx: 10,
+			BeforeClickMaxPx: 10,
+		}
+	case "less":
+		return LinuxSensitivityThresholds{
+			Level:             "less",
+			DuringClickMaxPx:  16,
+			BeforeClickMaxPx:  16,
+			SlowDriftMaxPx:    64,
+			SlowDriftMaxSpeed: 25,
+		}
+	default:
+		return LinuxSensitivityThresholds{
+			Level:            "easily",
+			DuringClickMaxPx: 5,
+			BeforeClickMaxPx: 6,
+		}
+	}
+}
+
+// SetLinuxMouseSensitivity updates the Linux 3-tier pause-on-move sensitivity atomically.
+func (w *Watcher) SetLinuxMouseSensitivity(level string) {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "normal":
+		w.linuxSensitivity.Store(linuxSensNormal)
+	case "less":
+		w.linuxSensitivity.Store(linuxSensLess)
+	default:
+		w.linuxSensitivity.Store(linuxSensEasily)
+	}
+	w.resetLinuxDriftWindow()
+}
+
+// LinuxMouseSensitivity returns the active Linux pause-on-move sensitivity ("easily", "normal", "less").
+func (w *Watcher) LinuxMouseSensitivity() string {
+	switch w.linuxSensitivity.Load() {
+	case linuxSensNormal:
+		return "normal"
+	case linuxSensLess:
+		return "less"
+	default:
+		return "easily"
+	}
+}
+
+func (w *Watcher) resetLinuxDriftWindow() {
+	w.linuxSensMu.Lock()
+	w.linuxDriftActive = false
+	w.linuxDriftAnchor = domain.Point{}
+	w.linuxDriftStartedAt = time.Time{}
+	w.linuxDriftLastAt = time.Time{}
+	w.linuxDriftLastPt = domain.Point{}
+	w.linuxSensMu.Unlock()
+}
+
+// ShouldPauseOnLinuxMove evaluates a single pointer displacement against the active 3-level
+// Linux sensitivity curve (Spec §6.4: easily 5px/6px, normal 10px, less 16px + slow drift <=64px at <=25px/s).
+func (w *Watcher) ShouldPauseOnLinuxMove(now time.Time, pt domain.Point, duringClick bool) bool {
+	if !pt.Valid() {
+		w.resetLinuxDriftWindow()
+		return true
+	}
+	th := GetLinuxSensitivityThresholds(w.LinuxMouseSensitivity())
+
+	w.linuxSensMu.Lock()
+	defer w.linuxSensMu.Unlock()
+	if !w.linuxDriftActive {
+		w.linuxDriftActive = true
+		w.linuxDriftAnchor = pt
+		w.linuxDriftStartedAt = now
+		w.linuxDriftLastAt = now
+		w.linuxDriftLastPt = pt
+		return false
+	}
+
+	disp := math.Hypot(pt.X-w.linuxDriftAnchor.X, pt.Y-w.linuxDriftAnchor.Y)
+	dt := now.Sub(w.linuxDriftStartedAt).Seconds()
+	w.linuxDriftLastAt = now
+	w.linuxDriftLastPt = pt
+
+	limit := th.BeforeClickMaxPx
+	if duringClick {
+		limit = th.DuringClickMaxPx
+	}
+	if disp <= limit {
+		return false
+	}
+	if !duringClick && th.SlowDriftMaxPx > 0 && disp <= th.SlowDriftMaxPx && dt > 0 {
+		speed := disp / dt
+		if speed <= th.SlowDriftMaxSpeed {
+			return false
+		}
+	}
+	// Exceeded threshold: reset anchor and pause fail-closed.
+	w.linuxDriftActive = false
+	return true
 }
 
 // SetMouseMode switches between MouseModeStrict and MouseModeCoexist atomically.

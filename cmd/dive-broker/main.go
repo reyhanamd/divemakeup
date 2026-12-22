@@ -659,6 +659,7 @@ func applyBrokerConfigReload(
 	}
 	if watcher != nil {
 		watcher.SetMouseMode(takeover.ParseMouseMode(loadRes.Config.UI.EffectiveMouseTakeoverMode()))
+		watcher.SetLinuxMouseSensitivity(loadRes.Config.UI.EffectiveLinuxMouseSensitivity())
 		if loadRes.Config.UI.GentleMouseDeadZonePx > 0 {
 			watcher.SetGentleMouseDeadZone(float64(loadRes.Config.UI.GentleMouseDeadZonePx), takeover.MaxGentleMouseDeadZoneDur)
 		} else {
@@ -835,13 +836,14 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 	defer lockObs.Close()
 
 	var (
-		liveLang       atomic.Value
-		liveSafetyMode atomic.Value
-		liveDaemon     atomic.Pointer[broker.Daemon]
-		cfgModMu       sync.Mutex
-		lastCfgStamp   cfgFileStamp
-		cfgEverExisted bool
-		cfgStore       *config.Store
+		liveLang        atomic.Value
+		liveSafetyMode  atomic.Value
+		liveSlowerMouse atomic.Bool
+		liveDaemon      atomic.Pointer[broker.Daemon]
+		cfgModMu        sync.Mutex
+		lastCfgStamp    cfgFileStamp
+		cfgEverExisted  bool
+		cfgStore        *config.Store
 	)
 	liveLang.Store("")
 	liveSafetyMode.Store(safetyModeFromTier(approvalTier))
@@ -872,6 +874,9 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 		},
 		IsUserMouseButtonHeld: func() bool {
 			return watcher != nil && watcher.IsMouseButtonHeld()
+		},
+		IsSlowerMouse: func() bool {
+			return liveSlowerMouse.Load()
 		},
 	})
 
@@ -1153,6 +1158,9 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 		ok, stamp := applyBrokerConfigReload(logger, cfgStore, daemon.Broker(), obs, watcher, &liveLang, &liveSafetyMode, true, &cfgEverExisted)
 		if ok {
 			lastCfgStamp = stamp
+			if lr, lErr := cfgStore.Load(); lErr == nil {
+				liveSlowerMouse.Store(lr.Config.UI.SlowerMouse)
+			}
 		}
 		cfgModMu.Unlock()
 		go func() {
@@ -1204,6 +1212,9 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 					cfgEverExisted = true
 					ok, postStamp := applyBrokerConfigReload(logger, cfgStore, daemon.Broker(), obs, watcher, &liveLang, &liveSafetyMode, true, &cfgEverExisted)
 					if ok {
+						if lr, lErr := cfgStore.Load(); lErr == nil {
+							liveSlowerMouse.Store(lr.Config.UI.SlowerMouse)
+						}
 						if postStamp.exists {
 							lastCfgStamp = postStamp
 						} else {

@@ -845,9 +845,13 @@ func main() {
 	classicMaxSteps := flag.Int("classic-max-steps", 8, "Maximum discrete Classic Engine iterations")
 	classicApprovalWait := flag.Duration("classic-approval-wait", defaultApprovalWait, "Keep IPC lease alive while awaiting isolated approval decision")
 	classicResumeCheckpoint := flag.String("classic-resume-checkpoint", "", "Optional CheckpointState JSON file for fail-closed Classic Engine resume")
+	openskyBuiltin := flag.Bool("opensky-builtin", false, "Run zero-LLM Opensky built-in / workflow steps from stdin JSON against broker IPC")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if handled, code := maybeRunOpenskyBuiltInFlag(*openskyBuiltin, logger); handled {
+		os.Exit(code)
+	}
 
 	if *proposalJSON != "" {
 		logger.Error("fail-closed: -proposal-json is deprecated and rejected because inline argv exposes payloads; migrate to -proposal-file <path> or -proposal-file - (stdin)")

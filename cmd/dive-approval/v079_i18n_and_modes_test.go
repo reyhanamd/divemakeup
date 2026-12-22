@@ -176,8 +176,8 @@ func TestV079ReactiveLanguageSwitchWithoutRecreatingWindow(t *testing.T) {
 	tt := mygoui.NewTester(func() { RenderApproval(m) }, approvalWindowWidth, approvalWindowHeight)
 	defer tt.Close()
 	tt.Frame()
-	if !tt.HasText("Security Approval Required") || !tt.HasText("Approve Action") || !tt.HasText("Operation Safety") {
-		t.Fatal("expected initial English UI copy to be rendered")
+	if !tt.HasText("Waiting for you") || !tt.HasText("Allow") || !tt.HasText("Cancel") {
+		t.Fatal("expected initial English Night-Blue sheet UI copy to be rendered")
 	}
 
 	// Switch the SAME model/window instance to zh via LoadPrompt.
@@ -193,16 +193,16 @@ func TestV079ReactiveLanguageSwitchWithoutRecreatingWindow(t *testing.T) {
 		SensitiveRedacted: true,
 		EffectiveRisk:     domain.RiskL3HighRisk,
 		Lang:              "zh",
-	}, now.Add(30*time.Second)))
+	}, now.Add(defaultApprovalTimeout)))
 	tt.Frame()
 	tt.Frame()
 
-	for _, want := range []string{"高危操作安全确认", "允许此操作", "拒绝", "操作安全", "全开放", "AI 自动", "需审批", "只读", "打开应用「Terminal」", "<已隐藏敏感内容>"} {
+	for _, want := range []string{"等待你的确认", "允许", "取消", "打开应用「Terminal」", "<已隐藏敏感内容>"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected reactive zh text %q after LoadPrompt without recreating window", want)
 		}
 	}
-	if tt.HasText("Security Approval Required") || tt.HasText("Approve Action") {
+	if tt.HasText("Waiting for you") || tt.HasText("Allow") {
 		t.Fatal("stale English UI labels remained visible after reactive switch to zh")
 	}
 	if got := ApprovalWindowOptions(m).Title; got != "Dive Makeup 安全审批" {
@@ -211,269 +211,9 @@ func TestV079ReactiveLanguageSwitchWithoutRecreatingWindow(t *testing.T) {
 }
 
 func TestV079SafetyModeSwitcherGuardsAndCoordinatorIPC(t *testing.T) {
-	type decisionRec struct {
-		approved bool
-		mode     string
-	}
-
-	t.Run("full_auto_requires_confirmation_armed_pointer_and_blocks_keyboard", func(t *testing.T) {
-		now := time.Now()
-		var got []decisionRec
-		m := NewApprovalModel(approvalPromptFromChallenge(ipc.ApprovalChallengePayload{
-			ChallengeID:       "ch-fa",
-			Epoch:             1,
-			PrincipalID:       "runtime-1111111111111111",
-			PrincipalRole:     domain.RoleRuntime,
-			TargetAppID:       "Terminal",
-			ActionKind:        domain.ActionOpenApp,
-			ActionTarget:      "Terminal",
-			EffectiveRisk:     domain.RiskL3HighRisk,
-			Lang:              "zh",
-			CurrentSafetyMode: "relaxed_safe",
-		}, now.Add(30*time.Second)), func() time.Time { return now })
-		m.OnDecisionWithMode = func(approved bool, setSafetyMode string) {
-			got = append(got, decisionRec{approved: approved, mode: setSafetyMode})
-		}
-
-		tt := mygoui.NewTester(func() { RenderApproval(m) }, approvalWindowWidth, approvalWindowHeight)
-		defer tt.Close()
-		tt.Frame()
-		tt.Frame()
-
-		// Before MarkShown, clicking 全开放 only opens the warning banner; clicking 确认全开放并放行 is blocked.
-		if err := tt.Click("全开放"); err != nil {
-			t.Fatalf("click 全开放: %v", err)
-		}
-		tt.Frame()
-		if !m.ConfirmingFullAuto.Get() || len(got) != 0 {
-			t.Fatalf("expected ConfirmingFullAuto=true with 0 decisions, got confirm=%v decisions=%v", m.ConfirmingFullAuto.Get(), got)
-		}
-		if !tt.HasText("确认全开放并放行") {
-			t.Fatal("expected confirmation button 确认全开放并放行 to appear")
-		}
-		if err := tt.Click("确认全开放并放行"); err != nil {
-			t.Fatalf("unshown click 确认全开放并放行: %v", err)
-		}
-		if len(got) != 0 || m.Decided.Get() != "pending" || m.ConfirmingFullAuto.Get() {
-			t.Fatalf("unshown full_auto click must fail closed, got=%v decided=%s confirm=%v", got, m.Decided.Get(), m.ConfirmingFullAuto.Get())
-		}
-
-		// MarkShown starts the 350ms settle timer and clears stale confirmation state.
-		m.MarkShown()
-		now = now.Add(150 * time.Millisecond)
-		if err := tt.Click("全开放"); err != nil {
-			t.Fatalf("open full_auto confirm at 150ms: %v", err)
-		}
-		tt.Frame()
-		if err := tt.Click("确认全开放并放行"); err != nil {
-			t.Fatalf("unarmed click 确认全开放并放行: %v", err)
-		}
-		if len(got) != 0 || m.Decided.Get() != "pending" {
-			t.Fatalf("unarmed full_auto click (<350ms) must be blocked, got=%v decided=%s", got, m.Decided.Get())
-		}
-
-		// Keyboard Enter / Space on 确认全开放并放行 MUST be blocked even when armed.
-		now = now.Add(300 * time.Millisecond)
-		if err := tt.Click("全开放"); err != nil {
-			t.Fatalf("re-open full_auto confirm: %v", err)
-		}
-		tt.Frame()
-		if err := tt.Focus("确认全开放并放行"); err != nil {
-			t.Fatalf("focus 确认全开放并放行: %v", err)
-		}
-		tt.Key(0, mygoui.KeyEnter)
-		tt.Key(0, mygoui.KeySpace)
-		if len(got) != 0 || m.Decided.Get() != "pending" {
-			t.Fatalf("Enter/Space must NEVER confirm full_auto, got=%v decided=%s", got, m.Decided.Get())
-		}
-
-		// Cross-button drag spoofing (press Approve -> release 确认全开放并放行) MUST be blocked.
-		if err := tt.Click("全开放"); err != nil {
-			t.Fatalf("open full_auto confirm for cross-button check: %v", err)
-		}
-		tt.Frame()
-		approveRect, ok := tt.Find("允许此操作")
-		if !ok {
-			t.Fatal("允许此操作 not found")
-		}
-		confirmRect, ok := tt.Find("确认全开放并放行")
-		if !ok {
-			t.Fatal("确认全开放并放行 not found")
-		}
-		tt.Press(approveRect.Center(), 0)
-		tt.Release(confirmRect.Center())
-		if len(got) != 0 || m.Decided.Get() != "pending" {
-			t.Fatalf("cross-button press/release must NEVER confirm full_auto, got=%v decided=%s", got, m.Decided.Get())
-		}
-
-		// Re-open, test cancel, re-open, then armed physical pointer click succeeds!
-		if err := tt.Click("全开放"); err != nil {
-			t.Fatalf("open full_auto confirm before cancel: %v", err)
-		}
-		tt.Frame()
-		if err := tt.Click("取消"); err != nil {
-			t.Fatalf("click 取消: %v", err)
-		}
-		if m.ConfirmingFullAuto.Get() || len(got) != 0 {
-			t.Fatalf("cancel must close banner with 0 decisions, confirm=%v got=%v", m.ConfirmingFullAuto.Get(), got)
-		}
-
-		// Wire persistent coordinator to assert hide-before-RPC and SetSafetyMode on wire payload.
-		var mu sync.Mutex
-		var events []string
-		var wirePayloads []ipc.ApprovalDecisionPayload
-		coord := &persistentApprovalCoordinator{
-			model: m,
-			send: func(_ context.Context, p ipc.ApprovalDecisionPayload) error {
-				mu.Lock()
-				events = append(events, "send")
-				wirePayloads = append(wirePayloads, p)
-				mu.Unlock()
-				return nil
-			},
-			runOnUI: func(fn func()) { fn() },
-			hideWindow: func() {
-				mu.Lock()
-				events = append(events, "hide")
-				mu.Unlock()
-			},
-			callTimeout:   time.Second,
-			retryDelay:    5 * time.Millisecond,
-			expiryTimeout: time.Second,
-		}
-		coord.setActive(ipc.ApprovalChallengePayload{ChallengeID: "ch-fa", ChallengeNonce: "n-fa", Epoch: 1})
-		m.OnDecisionWithMode = func(approved bool, setSafetyMode string) {
-			got = append(got, decisionRec{approved: approved, mode: setSafetyMode})
-			coord.submitDecisionWithMode(context.Background(), approved, setSafetyMode, false)
-		}
-
-		if err := tt.Click("全开放"); err != nil {
-			t.Fatalf("open full_auto confirm for approval: %v", err)
-		}
-		tt.Frame()
-		if err := tt.Click("确认全开放并放行"); err != nil {
-			t.Fatalf("armed click 确认全开放并放行: %v", err)
-		}
-		if m.Decided.Get() != "approved" || m.CurrentSafetyMode.Get() != safetyModeFullAuto {
-			t.Fatalf("expected approved + full_auto, decided=%s mode=%s", m.Decided.Get(), m.CurrentSafetyMode.Get())
-		}
-		if len(got) != 1 || !got[0].approved || got[0].mode != safetyModeFullAuto {
-			t.Fatalf("unexpected decision callback: %+v", got)
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if len(events) < 2 || events[0] != "hide" || events[1] != "send" {
-			t.Fatalf("expected window hide strictly before IPC send, events=%v", events)
-		}
-		if len(wirePayloads) != 1 || !wirePayloads[0].Approved || wirePayloads[0].SetSafetyMode != safetyModeFullAuto {
-			t.Fatalf("unexpected wire payload: %+v", wirePayloads)
-		}
-	})
-
-	t.Run("read_only_rejects_immediately_and_standard_attaches_to_reject_or_approve", func(t *testing.T) {
-		now := time.Now()
-		var got []decisionRec
-		m := NewApprovalModel(approvalPromptFromChallenge(ipc.ApprovalChallengePayload{
-			ChallengeID:       "ch-ro",
-			Epoch:             2,
-			EffectiveRisk:     domain.RiskL3HighRisk,
-			Lang:              "zh",
-			CurrentSafetyMode: "relaxed_safe",
-		}, now.Add(30*time.Second)), func() time.Time { return now })
-		m.OnDecisionWithMode = func(approved bool, setSafetyMode string) {
-			got = append(got, decisionRec{approved: approved, mode: setSafetyMode})
-		}
-
-		tt := mygoui.NewTester(func() { RenderApproval(m) }, approvalWindowWidth, approvalWindowHeight)
-		defer tt.Close()
-		tt.Frame()
-
-		// Even before MarkShown (unarmed 0ms), 只读 immediately rejects and emits read_only.
-		if err := tt.Click("只读"); err != nil {
-			t.Fatalf("click 只读: %v", err)
-		}
-		if m.Decided.Get() != "rejected" || m.CurrentSafetyMode.Get() != safetyModeReadOnly {
-			t.Fatalf("expected rejected + read_only, decided=%s mode=%s", m.Decided.Get(), m.CurrentSafetyMode.Get())
-		}
-		if len(got) != 1 || got[0].approved || got[0].mode != safetyModeReadOnly {
-			t.Fatalf("unexpected read_only decision: %+v", got)
-		}
-
-		// Load a new challenge, click 需审批, then armed Approve sends approved=true, mode=standard.
-		m.LoadPrompt(approvalPromptFromChallenge(ipc.ApprovalChallengePayload{
-			ChallengeID:       "ch-std",
-			Epoch:             3,
-			EffectiveRisk:     domain.RiskL3HighRisk,
-			Lang:              "zh",
-			CurrentSafetyMode: "relaxed_safe",
-		}, now.Add(30*time.Second)))
-		m.MarkShown()
-		now = now.Add(400 * time.Millisecond)
-		tt.Frame()
-		tt.Frame()
-		if err := tt.Click("需审批"); err != nil {
-			t.Fatalf("click 需审批: %v", err)
-		}
-		if m.Decided.Get() != "pending" || m.CurrentSafetyMode.Get() != safetyModeStandard {
-			t.Fatalf("selecting 需审批 must stay pending and update mode, decided=%s mode=%s", m.Decided.Get(), m.CurrentSafetyMode.Get())
-		}
-		if err := tt.Click("允许此操作"); err != nil {
-			t.Fatalf("click 允许此操作: %v", err)
-		}
-		if len(got) != 2 || !got[1].approved || got[1].mode != safetyModeStandard {
-			t.Fatalf("expected approved with setSafetyMode=standard, got=%+v", got)
-		}
-	})
-
-	t.Run("relaxed_safe_requires_armed_pointer_when_switching_from_standard", func(t *testing.T) {
-		now := time.Now()
-		var got []decisionRec
-		m := NewApprovalModel(approvalPromptFromChallenge(ipc.ApprovalChallengePayload{
-			ChallengeID:       "ch-rel",
-			Epoch:             4,
-			EffectiveRisk:     domain.RiskL3HighRisk,
-			Lang:              "zh",
-			CurrentSafetyMode: "standard",
-		}, now.Add(30*time.Second)), func() time.Time { return now })
-		m.OnDecisionWithMode = func(approved bool, setSafetyMode string) {
-			got = append(got, decisionRec{approved: approved, mode: setSafetyMode})
-		}
-
-		tt := mygoui.NewTester(func() { RenderApproval(m) }, approvalWindowWidth, approvalWindowHeight)
-		defer tt.Close()
-		tt.Frame()
-		tt.Frame()
-
-		// Unarmed click on AI 自动 MUST NOT approve.
-		if err := tt.Click("AI 自动"); err != nil {
-			t.Fatalf("unarmed click AI 自动: %v", err)
-		}
-		if len(got) != 0 || m.Decided.Get() != "pending" {
-			t.Fatalf("unarmed AI 自动 must be blocked, got=%+v decided=%s", got, m.Decided.Get())
-		}
-
-		// Armed keyboard Enter/Space MUST NOT approve.
-		m.MarkShown()
-		now = now.Add(400 * time.Millisecond)
-		if err := tt.Focus("AI 自动"); err != nil {
-			t.Fatalf("focus AI 自动: %v", err)
-		}
-		tt.Key(0, mygoui.KeyEnter)
-		tt.Key(0, mygoui.KeySpace)
-		if len(got) != 0 || m.Decided.Get() != "pending" {
-			t.Fatalf("keyboard on AI 自动 must be blocked, got=%+v decided=%s", got, m.Decided.Get())
-		}
-
-		// Armed pointer click switches to relaxed_safe and approves immediately.
-		if err := tt.Click("AI 自动"); err != nil {
-			t.Fatalf("armed click AI 自动: %v", err)
-		}
-		if len(got) != 1 || !got[0].approved || got[0].mode != safetyModeRelaxedSafe {
-			t.Fatalf("expected approved with relaxed_safe, got=%+v", got)
-		}
-	})
-
-	t.Run("all_eight_locales_fit_safety_bar_and_full_auto_banner_at_500x316", func(t *testing.T) {
+	// On branch exp/opensky-parity (3A), the compact 352px Night-Blue Asking First sheet removes
+	// the legacy 4-mode safety switcher bar while keeping model-level mode guards intact.
+	t.Run("night_blue_sheet_omits_legacy_mode_switcher_across_all_eight_locales", func(t *testing.T) {
 		for _, lang := range []string{"en", "zh", "zh-TW", "ja", "de", "ko", "es", "fr"} {
 			c := approvalCopyFor(lang)
 			now := time.Now()
@@ -488,15 +228,16 @@ func TestV079SafetyModeSwitcherGuardsAndCoordinatorIPC(t *testing.T) {
 				EffectiveRisk:     domain.RiskL3HighRisk,
 				Lang:              lang,
 				CurrentSafetyMode: "standard",
-			}, now.Add(30*time.Second)), func() time.Time { return now })
+			}, now.Add(defaultApprovalTimeout)), func() time.Time { return now })
 			tt := mygoui.NewTester(func() { RenderApproval(m) }, approvalWindowWidth, approvalWindowHeight)
 			tt.Frame()
-			if err := tt.Click(c.modeFullAuto); err != nil {
-				tt.Close()
-				t.Fatalf("lang=%s click %q: %v", lang, c.modeFullAuto, err)
+			for _, banned := range []string{c.safetyLabel, c.modeFullAuto, c.modeAIAuto, c.modeReadOnly} {
+				if tt.HasText(banned) {
+					tt.Close()
+					t.Fatalf("lang=%s legacy mode switcher text %q must not render on 352px Night-Blue sheet", lang, banned)
+				}
 			}
-			tt.Frame()
-			for _, lbl := range []string{c.modeFullAuto, c.modeAIAuto, c.modeStandard, c.modeReadOnly, c.fullAutoCancel, c.fullAutoConfirm, c.rejectBtn, c.approveBtn} {
+			for _, lbl := range []string{c.cancelDefault, c.allowBtn} {
 				r, ok := tt.Find(lbl)
 				if !ok || r.W <= 0 || r.H <= 0 || r.X < 0 || r.Y < 0 || r.X+r.W > approvalWindowWidth || r.Y+r.H > approvalWindowHeight {
 					tt.Close()
@@ -629,7 +370,7 @@ func TestV079CodexFixes6_7_13(t *testing.T) {
 			ChallengeID:    "ch-codex7",
 			ChallengeNonce: "n-codex7",
 			Epoch:          10,
-		}, true, safetyModeFullAuto, true)
+		}, true, safetyModeFullAuto, domain.OriginPhysicalPointer, true)
 		elapsed := time.Since(start)
 		close(releaseFirstHide)
 
@@ -676,7 +417,7 @@ func TestV079CodexFixes6_7_13(t *testing.T) {
 			ChallengeID:    "ch-codex7r",
 			ChallengeNonce: "n-r",
 			Epoch:          11,
-		}, false, "", true)
+		}, false, "", domain.OriginPhysicalPointer, true)
 		close(releaseRejectHide)
 		select {
 		case appr := <-rejectSent:

@@ -16,7 +16,7 @@ import (
 
 const (
 	mouseHeldPollInterval = 25 * time.Millisecond
-	mouseHeldMaxWait      = 1500 * time.Millisecond
+	mouseHeldMaxWait      = 5 * time.Second // Spec §6.4: wait up to 5s if user is holding a mouse button
 )
 
 var (
@@ -42,6 +42,14 @@ type Options struct {
 	// IsUserMouseButtonHeld optionally reports whether a physical mouse button is currently held
 	// so pointer injection politely waits for release before borrowing the cursor.
 	IsUserMouseButtonHeld func() bool
+	// SlowerMouse enables visibly slower, smooth pointer glide (Spec §7.1 More -> Slower mouse).
+	SlowerMouse bool
+	// IsSlowerMouse optionally reads live SlowerMouse config dynamically without recreating the executor.
+	IsSlowerMouse func() bool
+	// CopyRegionFn optionally handles validated ActionCopyRegion screenshot crop-to-clipboard operations.
+	CopyRegionFn func(ctx context.Context, rect domain.Rect) error
+	// RecordFn optionally handles bounded 1..15s silent video capture into outputDir (Movies/Videos).
+	RecordFn func(ctx context.Context, seconds int, outputDir string) (string, error)
 	// StepIntervalOverride allows deterministic tests to customize movement step intervals.
 	StepIntervalOverride time.Duration
 }

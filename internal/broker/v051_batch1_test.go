@@ -76,6 +76,7 @@ func TestV051Batch1ProposerTargetPIDRejectedAndBrokerAuthoritativeStamped(t *tes
 		t.Fatalf("expected approval required, res=%+v err=%v", res, err)
 	}
 	subRes, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    prompt.ChallengeID,
 		ChallengeNonce: prompt.ChallengeNonce,
 		Epoch:          prompt.Epoch,
@@ -130,6 +131,7 @@ func TestV051Batch1PostApprovalFocusRecoveryWait(t *testing.T) {
 			t.Fatalf("Propose: %v", err)
 		}
 		res, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,
@@ -179,6 +181,7 @@ func TestV051Batch1PostApprovalFocusRecoveryWait(t *testing.T) {
 		}
 		start := time.Now()
 		res, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,
@@ -229,6 +232,7 @@ func TestV051Batch1PostApprovalFocusRecoveryWait(t *testing.T) {
 			t.Fatalf("Propose: %v", err)
 		}
 		res, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,

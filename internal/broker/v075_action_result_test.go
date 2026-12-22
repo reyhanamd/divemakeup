@@ -132,6 +132,7 @@ func TestQueryActionResultLifecycleAndIsolation(t *testing.T) {
 			PrincipalID: "app-1",
 			Role:        domain.RoleApproval,
 		}, ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,

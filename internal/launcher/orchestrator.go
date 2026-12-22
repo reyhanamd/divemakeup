@@ -24,6 +24,7 @@ import (
 
 	"github.com/web-casa/divemakeup/internal/buildflags"
 	"github.com/web-casa/divemakeup/internal/config"
+	"github.com/web-casa/divemakeup/internal/control"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/ipc"
 	"github.com/web-casa/divemakeup/internal/telemetry"
@@ -198,6 +199,7 @@ type Config struct {
 	SessionID                string
 	RequireHealthyTakeover   bool
 	PeerInspector            func(conn net.Conn) (ipc.PeerIdentity, error)
+	BuiltInStepRunner        func(ctx context.Context, steps []BuiltInStep) error
 	Logger                   *slog.Logger
 }
 
@@ -297,11 +299,15 @@ type Orchestrator struct {
 
 	// opMu strictly serializes EnableExecution / DisableExecution / Close transactions (Codex P1-07).
 	opMu sync.Mutex
+	// workflowMu serializes local workflows.json reads and atomic writes.
+	workflowMu sync.Mutex
 	// tierMu serializes set_approval_tier hot-switches against the live broker and pendingTier.
 	// Lock ordering: opMu -> tierMu -> mu (never hold mu while acquiring tierMu or doing IPC).
 	tierMu sync.Mutex
 
 	mu              sync.Mutex
+	workflowDraft   *workflowLearnDraft
+	lastScroll      *control.ScrollMemory
 	closed          bool
 	closeCompleted  bool
 	mode            string // "tutor" | "starting" | "controlled_exec" | "stopping" | "failed"
@@ -1841,6 +1847,7 @@ func (o *Orchestrator) handleControlIPC(ctx context.Context, vp ipc.VerifiedPrin
 			}, nil
 
 		case "emergency_stop":
+			o.clearWorkflowLearnDraft()
 			o.mu.Lock()
 			bc := o.brokerClient
 			mode := o.mode
@@ -1879,6 +1886,9 @@ func (o *Orchestrator) handleControlIPC(ctx context.Context, vp ipc.VerifiedPrin
 				BrokerReady: true,
 				Detail:      fmt.Sprintf("revoked epoch %d -> %d", stopResp.OldEpoch, stopResp.NewEpoch),
 			}, nil
+
+		case "opensky_builtin":
+			return o.handleOpenskyBuiltIn(ctx, vp, req)
 
 		case "run_exec_task":
 			return o.handleRunExecTask(vp, req)

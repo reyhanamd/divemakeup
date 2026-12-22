@@ -331,6 +331,7 @@ func TestWave11WindowLockScopeHotkeysChildAndApprovalRecovery(t *testing.T) {
 	useWallClock.Store(true)
 	advance(0)
 	if res, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    latestPrompt.ChallengeID,
 		ChallengeNonce: latestPrompt.ChallengeNonce,
 		Epoch:          latestPrompt.Epoch,
@@ -365,6 +366,7 @@ func TestWave11WindowLockScopeHotkeysChildAndApprovalRecovery(t *testing.T) {
 		t.Fatalf("expected SetWindowLock(true) to bump PolicyRevision (%d -> %d)", revBeforeLock, b.PolicyRevision())
 	}
 	if _, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    latestPrompt.ChallengeID,
 		ChallengeNonce: latestPrompt.ChallengeNonce,
 		Epoch:          latestPrompt.Epoch,

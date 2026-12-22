@@ -171,8 +171,8 @@ func TestApprovalAllEightLocalesFitFixedViewports(t *testing.T) {
 					TypedEcho:            strings.Repeat("echo line of payload text that overflows\n", 10),
 					RequireScrollConfirm: true,
 					RiskLabel:            "L3_high_risk",
-					ArmDelay:             350 * time.Millisecond,
-					ExpiresAt:            now.Add(30 * time.Second),
+					ArmDelay:             defaultApprovalArmDelay,
+					ExpiresAt:            now.Add(defaultApprovalTimeout),
 				}, func() time.Time { return now })
 
 				tt := mygoui.NewTester(func() { RenderApproval(m) }, vp.w, vp.h)
@@ -180,7 +180,7 @@ func TestApprovalAllEightLocalesFitFixedViewports(t *testing.T) {
 				tt.Frame()
 				tt.Frame()
 
-				for _, lbl := range []string{c.confirmScroll, c.rejectBtn, c.approveBtn} {
+				for _, lbl := range []string{c.confirmScroll, c.cancelDefault, c.allowBtn} {
 					r, ok := tt.Find(lbl)
 					if !ok {
 						t.Fatalf("lang=%s vp=%.0fx%.0f: button %q not found", lang, vp.w, vp.h, lbl)

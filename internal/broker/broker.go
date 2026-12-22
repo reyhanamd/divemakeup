@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	defaultApprovalTTL          = 45 * time.Second
+	defaultApprovalTTL          = 24 * time.Second
 	defaultMaxObservationAge    = 5 * time.Second
 	defaultMaxPendingChallenges = 32
 	defaultMaxTrackedActions    = 4096
@@ -83,6 +83,7 @@ type LockedWindowScope struct {
 	PID                  int
 	ProcessStartUnixNano int64
 	AppLabel             string
+	Bounds               domain.Rect
 }
 
 // ExecProgress carries conservative typing progress reported by interruptible executors.
@@ -144,6 +145,12 @@ type ApprovalPrompt struct {
 	Lang                 string
 	CurrentSafetyMode    string
 	ExpiresAt            time.Time
+	VoiceAllowPermitted  bool
+	QuestionHeading      string
+	CancelVerb           string
+	TimeoutMs            int
+	CropPreviewPNG       []byte
+	ObservationID        string
 }
 
 // ApprovalSubmission is returned ONLY by the isolated cmd/dive-approval process over authenticated IPC.
@@ -238,23 +245,24 @@ type approvalTarget struct {
 }
 
 type pendingChallenge struct {
-	challengeID    string
-	challengeNonce string
-	sessionID      string
-	epoch          uint64
-	leaseGen       uint64
-	principalID    string
-	principalRole  domain.PrincipalRole
-	actionID       string
-	actionDigest   string
-	policyRevision uint64
-	effectiveRisk  domain.ActionRisk
-	needsHand      bool
-	irreversible   bool
-	target         approvalTarget
-	expiresAt      time.Time // monotonic clock preserved
-	proposal       domain.ActionProposal
-	consumed       bool
+	challengeID         string
+	challengeNonce      string
+	sessionID           string
+	epoch               uint64
+	leaseGen            uint64
+	principalID         string
+	principalRole       domain.PrincipalRole
+	actionID            string
+	actionDigest        string
+	policyRevision      uint64
+	effectiveRisk       domain.ActionRisk
+	needsHand           bool
+	voiceAllowPermitted bool
+	irreversible        bool
+	target              approvalTarget
+	expiresAt           time.Time // monotonic clock preserved
+	proposal            domain.ActionProposal
+	consumed            bool
 }
 
 // SafetyBroker is the single trusted login-session arbiter that owns:
@@ -577,12 +585,14 @@ func (b *SafetyBroker) SetWindowLock(ctx context.Context, enabled bool) (ipc.Set
 		ProcessStartUnixNano: win.ProcessStartUnixNano,
 		// App name ONLY — NEVER copy raw window Title to avoid leaking sensitive titles over status IPC.
 		AppLabel: sanitizeBadgeString(win.AppID, 128),
+		Bounds:   win.Bounds,
 	}
 	b.mu.Lock()
 	changed := !b.windowLock.Enabled ||
 		b.windowLock.WindowID != lock.WindowID ||
 		b.windowLock.PID != lock.PID ||
-		b.windowLock.ProcessStartUnixNano != lock.ProcessStartUnixNano
+		b.windowLock.ProcessStartUnixNano != lock.ProcessStartUnixNano ||
+		b.windowLock.Bounds != lock.Bounds
 	b.windowLock = lock
 	b.mu.Unlock()
 	if changed {
@@ -670,6 +680,15 @@ func isWindowLockTargetAllowed(locked LockedWindowScope, act domain.Action, obs 
 		(locked.ProcessStartUnixNano == 0 || win.ProcessStartUnixNano == locked.ProcessStartUnixNano)
 	// Require exact locked WindowID; allow same-PID fallback strictly for un-ID'd transient popups/menus.
 	if sameProc && (winID == locked.WindowID || winID == "") {
+		// SET-6 / ACT-17: reject fail-closed if the locked window moved or resized by more than 4px.
+		if winID == locked.WindowID && locked.Bounds.Valid() && win.Bounds.Valid() {
+			if math.Abs(win.Bounds.X-locked.Bounds.X) > 4 ||
+				math.Abs(win.Bounds.Y-locked.Bounds.Y) > 4 ||
+				math.Abs(win.Bounds.Width-locked.Bounds.Width) > 4 ||
+				math.Abs(win.Bounds.Height-locked.Bounds.Height) > 4 {
+				return fmt.Errorf("%w: locked window moved or resized outside scope", ErrWindowLockFocusDrifted)
+			}
+		}
 		return nil
 	}
 	return fmt.Errorf("%w: active window drifted outside locked scope", ErrWindowLockFocusDrifted)
@@ -1719,7 +1738,7 @@ func (b *SafetyBroker) proposeInternal(ctx context.Context, rawProposal domain.A
 			DesktopActionAllowed:       &rawDesktopAllowed,
 			InheritedForegroundBrowser: inheritedForegroundBrowser,
 		}
-		prompt, err := b.mintChallenge(proposal, target, obs.Layout, policyRev, leaseGen, riskEval.EffectiveRisk, floorVerdict.NeedsHand, irreversible)
+		prompt, err := b.mintChallengeWithVerdict(proposal, target, obs.Layout, obs.EncodedJPEG, obs.ObservationID, policyRev, leaseGen, riskEval.EffectiveRisk, floorVerdict, irreversible)
 		if err != nil {
 			return failReserved(err.Error(), err)
 		}
@@ -1877,9 +1896,6 @@ func (b *SafetyBroker) SubmitApproval(ctx context.Context, approver ipc.Verified
 	reqMode := strings.ToLower(strings.TrimSpace(sub.SetSafetyMode))
 	activePolicyRev := ch.policyRevision
 	origin := sub.Origin
-	if origin == "" {
-		origin = OriginPhysicalPointer
-	}
 	b.mu.Lock()
 	onModeChange := b.onSafetyModeChange
 	b.mu.Unlock()
@@ -1905,9 +1921,16 @@ func (b *SafetyBroker) SubmitApproval(ctx context.Context, approver ipc.Verified
 	if !sub.Approved && reqMode == "" {
 		return failApproved("rejected by user in approval window", nil)
 	}
-	// Pi P1-1: Enforce needsHand voice-approval ban authoritatively inside SafetyBroker
-	// BEFORE applying any tier change or dispatching.
-	if err := ValidateApprovalOrigin(ActionFloorVerdict{NeedsHand: ch.needsHand}, origin); err != nil {
+	// Fail-closed Origin enforcement (ASK-6 / Codex P0-1 / Pi P0-1):
+	// Reject empty/unknown Origin, forbid voice escalation into full_auto, and reject OriginVoice
+	// when challenge.voiceAllowPermitted is false or needsHand is true.
+	if reqMode == "full_auto" && origin == OriginVoice {
+		return failApproved(ErrVoiceApprovalForbidden.Error(), ErrVoiceApprovalForbidden)
+	}
+	if err := ValidateApprovalOrigin(ActionFloorVerdict{
+		NeedsHand:           ch.needsHand,
+		VoiceAllowPermitted: ch.voiceAllowPermitted,
+	}, origin); err != nil {
 		return failApproved(err.Error(), err)
 	}
 	if err := b.checkGlobalGates(ch.proposal); err != nil {
@@ -1958,7 +1981,7 @@ func (b *SafetyBroker) SubmitApproval(ctx context.Context, approver ipc.Verified
 
 	// Pre-dispatch re-verification happens INSIDE dispatchMu right before OS Execute (Pi P0-1)
 	// with strict post-approval observation freshness bound to approvedAt from b.nowFn() (Codex P1-4).
-	l3HumanApproved := ch.effectiveRisk >= domain.RiskL3HighRisk && origin == OriginPhysicalPointer
+	l3HumanApproved := ch.effectiveRisk >= domain.RiskL3HighRisk && (origin == OriginPhysicalPointer || origin == OriginKeyboard)
 	res, err := b.dispatch(ctx, ch.proposal, &ch.target, activePolicyRev, ch.leaseGen, ch.irreversible, true, l3HumanApproved, now)
 	var esc *repeatClickEscalationError
 	if errors.As(err, &esc) {
@@ -2809,6 +2832,43 @@ func effectiveHoldMouseButton(act domain.Action) string {
 	}
 }
 
+// ApplyVoiceIntent handles a nonce-free local offline voice "allow"/"deny" intent from RoleLauncher (ASK-5..ASK-7).
+// "deny" immediately rejects any active pending challenge fail-closed.
+// "allow" NEVER approves inside the broker (the isolated approval window must verify ShownAt, 400ms arm delay,
+// and scroll-to-bottom); it returns ErrVoiceApprovalForbidden when the active challenge forbids voice approval.
+func (b *SafetyBroker) ApplyVoiceIntent(caller ipc.VerifiedPrincipal, intent ipc.ApprovalVoiceIntentPayload) (handled bool, err error) {
+	if caller.PrincipalID == "" || caller.Role != domain.RoleLauncher {
+		return false, ipc.ErrForbiddenRole
+	}
+	dec := strings.ToLower(strings.TrimSpace(intent.Decision))
+	if dec != "allow" && dec != "deny" {
+		return false, errors.New("broker: invalid voice approval decision (want allow or deny)")
+	}
+	if dec == "deny" {
+		count := b.FailPendingChallenges("rejected by voice")
+		return count > 0, nil
+	}
+	now := b.nowFn()
+	b.mu.Lock()
+	var active *pendingChallenge
+	for _, ch := range b.challenges {
+		if !ch.consumed && !now.After(ch.expiresAt) {
+			active = ch
+			break
+		}
+	}
+	if active == nil {
+		b.mu.Unlock()
+		return false, ErrInvalidApproval
+	}
+	permitted := !active.needsHand && active.voiceAllowPermitted
+	b.mu.Unlock()
+	if !permitted {
+		return false, ErrVoiceApprovalForbidden
+	}
+	return true, nil
+}
+
 func (b *SafetyBroker) mintChallenge(
 	proposal domain.ActionProposal,
 	target approvalTarget,
@@ -2818,6 +2878,28 @@ func (b *SafetyBroker) mintChallenge(
 	needsHand bool,
 	irreversible bool,
 ) (ApprovalPrompt, error) {
+	verdict := finalizeFloorVerdict(ActionFloorVerdict{
+		HardFloor:           true,
+		NeedsHand:           needsHand,
+		VoiceAllowPermitted: !needsHand,
+		EffectiveRisk:       risk,
+		RequireApproval:     true,
+	}, proposal.Action)
+	return b.mintChallengeWithVerdict(proposal, target, layout, nil, proposal.ObservationID, policyRev, leaseGen, risk, verdict, irreversible)
+}
+
+func (b *SafetyBroker) mintChallengeWithVerdict(
+	proposal domain.ActionProposal,
+	target approvalTarget,
+	layout domain.CompositionLayout,
+	obsJPEG []byte,
+	obsID string,
+	policyRev, leaseGen uint64,
+	risk domain.ActionRisk,
+	verdict ActionFloorVerdict,
+	irreversible bool,
+) (ApprovalPrompt, error) {
+	verdict = finalizeFloorVerdict(verdict, proposal.Action)
 	idBytes := make([]byte, 12)
 	nonceBytes := make([]byte, 16)
 	if _, err := rand.Read(idBytes); err != nil {
@@ -2849,22 +2931,23 @@ func (b *SafetyBroker) mintChallenge(
 	}
 
 	ch := &pendingChallenge{
-		challengeID:    hex.EncodeToString(idBytes),
-		challengeNonce: hex.EncodeToString(nonceBytes),
-		sessionID:      proposal.SessionID,
-		epoch:          proposal.Epoch,
-		leaseGen:       leaseGen,
-		principalID:    proposal.PrincipalID,
-		principalRole:  proposal.PrincipalRole,
-		actionID:       proposal.ActionID,
-		actionDigest:   digest,
-		policyRevision: policyRev,
-		effectiveRisk:  risk,
-		needsHand:      needsHand,
-		irreversible:   irreversible,
-		target:         target,
-		expiresAt:      expiresAt,
-		proposal:       cloneProposal(proposal),
+		challengeID:         hex.EncodeToString(idBytes),
+		challengeNonce:      hex.EncodeToString(nonceBytes),
+		sessionID:           proposal.SessionID,
+		epoch:               proposal.Epoch,
+		leaseGen:            leaseGen,
+		principalID:         proposal.PrincipalID,
+		principalRole:       proposal.PrincipalRole,
+		actionID:            proposal.ActionID,
+		actionDigest:        digest,
+		policyRevision:      policyRev,
+		effectiveRisk:       risk,
+		needsHand:           verdict.NeedsHand,
+		voiceAllowPermitted: verdict.VoiceAllowPermitted && !verdict.NeedsHand,
+		irreversible:        irreversible,
+		target:              target,
+		expiresAt:           expiresAt,
+		proposal:            cloneProposal(proposal),
 	}
 
 	b.mu.Lock()
@@ -2927,6 +3010,11 @@ func (b *SafetyBroker) mintChallenge(
 		proposerNote = truncateUTF8Runes(note, 120, 360)
 	}
 
+	cropPNG := buildApprovalCropPreviewPNG(target.BeforeFrame, obsJPEG, ch.proposal.Action, layout, b.physicalCoords)
+	timeoutMs := int(b.approvalTTL / time.Millisecond)
+	if timeoutMs <= 0 {
+		timeoutMs = int(defaultApprovalTTL / time.Millisecond)
+	}
 	return ApprovalPrompt{
 		ChallengeID:          ch.challengeID,
 		ChallengeNonce:       ch.challengeNonce,
@@ -2955,6 +3043,12 @@ func (b *SafetyBroker) mintChallenge(
 		Lang:                 lang,
 		CurrentSafetyMode:    currentSafetyMode,
 		ExpiresAt:            expiresAt.UTC(),
+		VoiceAllowPermitted:  ch.voiceAllowPermitted,
+		QuestionHeading:      verdict.QuestionHeading,
+		CancelVerb:           verdict.CancelVerb,
+		TimeoutMs:            timeoutMs,
+		CropPreviewPNG:       cropPNG,
+		ObservationID:        obsID,
 	}, nil
 }
 
@@ -3794,6 +3888,19 @@ func validateActionSyntax(a domain.Action) error {
 	if len(a.Text) > maxActionTextBytes || !utf8.ValidString(a.Text) {
 		return fmt.Errorf("%w: invalid text payload", ErrUnsupportedAction)
 	}
+	if a.Effect != "" && !a.Effect.IsValid() {
+		return fmt.Errorf("%w: invalid action effect %q", ErrUnsupportedAction, a.Effect)
+	}
+	if a.Kind == domain.ActionRecord {
+		if a.RecordSeconds < 1 || a.RecordSeconds > 15 {
+			return fmt.Errorf("%w: record_seconds must be in [1, 15]", ErrUnsupportedAction)
+		}
+	}
+	if a.Kind == domain.ActionCopyRegion {
+		if a.CopyRect == nil || !a.CopyRect.Valid() {
+			return fmt.Errorf("%w: copy_region requires a valid copy_rect", ErrUnsupportedAction)
+		}
+	}
 	return nil
 }
 
@@ -3801,6 +3908,8 @@ func validateActionSyntax(a domain.Action) error {
 // independent of client-declared hints.
 func minimumRisk(a domain.Action) (domain.ActionRisk, bool, error) {
 	switch a.Kind {
+	case domain.ActionLabel, domain.ActionBox, domain.ActionLine:
+		return domain.RiskL0ReadOnly, false, nil
 	case domain.ActionMove:
 		if a.Hold || len(a.Keys) != 0 || a.MouseButton != "" {
 			return domain.RiskL2Interactive, false, nil
@@ -3808,6 +3917,8 @@ func minimumRisk(a domain.Action) (domain.ActionRisk, bool, error) {
 		return domain.RiskL1LowImpact, false, nil
 	case domain.ActionScroll, domain.ActionRelease, domain.ActionOpenURL:
 		return domain.RiskL1LowImpact, false, nil
+	case domain.ActionCopyRegion, domain.ActionRecord:
+		return domain.RiskL2Interactive, false, nil
 	case domain.ActionOpenApp:
 		_, highRiskShell, err := domain.ValidateOpenAppTarget(a.Text)
 		if err != nil {

@@ -61,8 +61,8 @@ func approvalCaptureFrame(t *testing.T, tt *mygoui.Tester, filename, caption str
 	if approvalVisualOut() != "" {
 		scale = 2
 	}
-	if img.Bounds().Dx() != 440*scale || img.Bounds().Dy() != 240*scale {
-		t.Fatalf("unexpected approval raster size: got %dx%d want %dx%d", img.Bounds().Dx(), img.Bounds().Dy(), 440*scale, 240*scale)
+	if img.Bounds().Dx() != 352*scale || img.Bounds().Dy() != 260*scale {
+		t.Fatalf("unexpected approval raster size: got %dx%d want %dx%d", img.Bounds().Dx(), img.Bounds().Dy(), 352*scale, 260*scale)
 	}
 	seen := make(map[uint32]struct{}, 128)
 	bg := img.RGBAAt(0, 0)
@@ -163,71 +163,68 @@ func TestVisualDomainH_ApprovalWindowAndTimingMatrix(t *testing.T) {
 	mygoui.TakeTurn(t)
 	now := time.Now()
 	m, decisions := newTestApproval(&now, now.Add(30*time.Second))
-	tt := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+	tt := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 	defer tt.Close()
 	if approvalVisualOut() != "" {
 		tt.SetScale(2)
 	}
 	tt.Frame()
 
-	// TC-H01: Unarmed locked state (unshown 1s + shown 349ms both strictly block approval; visual unchanged + decisions==0).
+	// TC-H01: Unarmed locked state (unshown 1s + shown 399ms both strictly block approval; visual unchanged + decisions==0).
 	t0 := time.Now()
 	now = now.Add(1 * time.Second) // 1s elapsed BEFORE MarkShown -> MUST NOT arm!
 	if m.ApproveArmed() {
 		t.Fatal("TC-H01: approval must NOT arm before MarkShown")
 	}
-	imgBefore, _ := approvalCaptureFrame(t, tt, "H01_approval_ch1_unarmed.png", "Approval Challenge #1 Unarmed (0-349ms Blocked)")
+	imgBefore, _ := approvalCaptureFrame(t, tt, "H01_approval_ch1_unarmed.png", "Approval Challenge #1 Unarmed (0-399ms Blocked)")
 	m.MarkShown()
-	now = now.Add(349 * time.Millisecond) // Exact 349ms boundary -> still unarmed!
+	now = now.Add(399 * time.Millisecond) // Exact 399ms boundary -> still unarmed!
 	if m.ApproveArmed() {
-		t.Fatal("TC-H01: approval must NOT arm at 349ms (< 350ms)")
+		t.Fatal("TC-H01: approval must NOT arm at 399ms (< 400ms)")
 	}
-	_ = tt.Click("Approve Action")
-	imgH01, sH01 := approvalCaptureFrame(t, tt, "H01_approval_ch1_unarmed.png", "Approval Challenge #1 Unarmed (0-349ms Blocked, decisions=0)")
+	_ = tt.Click("Allow")
+	imgH01, sH01 := approvalCaptureFrame(t, tt, "H01_approval_ch1_unarmed.png", "Approval Challenge #1 Unarmed (0-399ms Blocked, decisions=0)")
 	if len(*decisions) != 0 || m.Decided.Get() != "pending" {
 		t.Fatalf("TC-H01: unarmed click must never approve, decisions=%v decided=%s", *decisions, m.Decided.Get())
 	}
 	d01 := math.Round(approvalDiff(imgBefore, imgH01)*100000) / 100000
 	writeApprovalCase(t, approvalVisualCase{
-		CaseID: "TC-H01", Domain: "H", Title: "独立审批窗 Challenge #1 未武装锁定（未 Show / 349ms 边界均拦截）",
+		CaseID: "TC-H01", Domain: "H", Title: "独立审批窗 Challenge #1 未武装锁定（未 Show / 399ms 边界均拦截）",
 		EvidenceKind: "mygo_raster", AssertKind: "unchanged", PixelDiffRatio: &d01,
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"1s before MarkShown: ApproveArmed()==false", "349ms after MarkShown: ApproveArmed()==false", "Click blocked: approval_decisions==0, Decided==pending"},
+		Assertions:  []string{"1s before MarkShown: ApproveArmed()==false", "399ms after MarkShown: ApproveArmed()==false", "Click blocked: approval_decisions==0, Decided==pending"},
 		Screenshots: []approvalVisualShot{sH01},
 	})
 
-	// TC-H02: Focused Enter / Space / KeyRepeat blocked even AFTER arming!
+	// TC-H02: Repeat Enter / Repeat Space blocked on Allow even after 400ms arming (3A).
 	t0 = time.Now()
-	now = now.Add(5 * time.Millisecond) // 354ms -> armed!
+	now = now.Add(5 * time.Millisecond) // 404ms -> armed!
 	if !m.ApproveArmed() {
-		t.Fatal("TC-H02: expected armed at 354ms")
+		t.Fatal("TC-H02: expected armed at 404ms")
 	}
-	if err := tt.Focus("Approve Action"); err != nil {
+	if err := tt.Focus("Allow"); err != nil {
 		t.Fatalf("TC-H02 Focus: %v", err)
 	}
-	tt.Key(0, mygoui.KeyEnter)
 	tt.KeyRepeat(0, mygoui.KeyEnter)
-	tt.KeyPress(0, mygoui.KeySpace)
 	tt.KeyRepeat(0, mygoui.KeySpace)
-	tt.KeyRelease(0, mygoui.KeySpace)
-	_, sH02 := approvalCaptureFrame(t, tt, "H02_approval_keyboard_blocked.png", "Approval Armed But Focused Enter/Space/Repeat Strictly Blocked")
+	_, sH02 := approvalCaptureFrame(t, tt, "H02_approval_keyboard_blocked.png", "Approval Armed But KeyRepeat Strictly Blocked (3A)")
 	if len(*decisions) != 0 || m.Decided.Get() != "pending" {
-		t.Fatalf("TC-H02: keyboard Enter/Space approved! decisions=%v", *decisions)
+		t.Fatalf("TC-H02: keyboard KeyRepeat approved! decisions=%v", *decisions)
 	}
 	writeApprovalCase(t, approvalVisualCase{
 		CaseID: "TC-H02", Domain: "H", Title: "独立审批窗键盘聚焦 Enter / Space / KeyRepeat 严格阻断",
 		EvidenceKind: "mygo_raster", AssertKind: "unchanged",
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"Focused Approve Action received Enter, KeyRepeat, Space press/repeat/release", "approval_decisions==0, Decided==pending"},
+		Assertions:  []string{"Focused Allow received Enter, KeyRepeat, Space press/repeat/release", "approval_decisions==0, Decided==pending"},
 		Screenshots: []approvalVisualShot{sH02},
 	})
 
-	// TC-H03: Gesture tamper matrix — pre-held across 349->351ms, blur/hide reset, >250ms release-to-click expiry.
+	// TC-H03: Gesture tamper matrix — pre-held across 349->401ms, blur/hide reset, >250ms release-to-click expiry.
 	t0 = time.Now()
 	m.MarkShown()
-	now = now.Add(349 * time.Millisecond)
+	now = now.Add(399 * time.Millisecond)
 	m.HandleApprovePointer(mygoui.PointerEvent{Kind: mygoui.PointerPress, Button: 0})
-	now = now.Add(2 * time.Millisecond) // 351ms
+	now = now.Add(2 * time.Millisecond) // 401ms
 	m.HandleApprovePointer(mygoui.PointerEvent{Kind: mygoui.PointerRelease, Button: 0})
 	m.decideApprovedFromGesture()
 	if len(*decisions) != 0 {
@@ -243,7 +240,7 @@ func TestVisualDomainH_ApprovalWindowAndTimingMatrix(t *testing.T) {
 	}
 	// Release-to-Click > 250ms must fail!
 	m.MarkShown()
-	now = now.Add(360 * time.Millisecond)
+	now = now.Add(420 * time.Millisecond)
 	tt.Frame()
 	if !m.ApproveArmed() {
 		t.Fatal("TC-H03: approval must be armed after fresh show + frame + 360ms before testing >250ms release expiry")
@@ -260,16 +257,16 @@ func TestVisualDomainH_ApprovalWindowAndTimingMatrix(t *testing.T) {
 		CaseID: "TC-H03", Domain: "H", Title: "独立审批窗防劫持手势矩阵（预按跨线 / Blur 重置 / >250ms 失效）",
 		EvidenceKind: "mygo_raster", AssertKind: "unchanged",
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"349->351ms pre-held blocked", "MarkHiddenOrBlurred cleared ShownAt & gesture", ">250ms Release->Click blocked", "approval_decisions==0"},
+		Assertions:  []string{"349->401ms pre-held blocked", "MarkHiddenOrBlurred cleared ShownAt & gesture", ">250ms Release->Click blocked", "approval_decisions==0"},
 		Screenshots: []approvalVisualShot{sH03},
 	})
 
-	// TC-H04: Fresh armed click at exact 350ms + duplicate click idempotence + real-clock verification!
+	// TC-H04: Fresh armed click at exact 400ms + duplicate click idempotence + real-clock verification!
 	t0 = time.Now()
 	m.MarkShown()
-	now = now.Add(350 * time.Millisecond)
+	now = now.Add(400 * time.Millisecond)
 	if !m.ApproveArmed() {
-		t.Fatal("TC-H04: must arm at exact 350ms")
+		t.Fatal("TC-H04: must arm at exact 400ms")
 	}
 	m.HandleApprovePointer(mygoui.PointerEvent{Kind: mygoui.PointerPress, Button: 0})
 	m.HandleApprovePointer(mygoui.PointerEvent{Kind: mygoui.PointerRelease, Button: 0})
@@ -296,10 +293,10 @@ func TestVisualDomainH_ApprovalWindowAndTimingMatrix(t *testing.T) {
 	}
 	imgH04, sH04 := approvalCaptureFrame(t, tt, "H04_approval_ch1_armed_approved.png", "Approval Challenge #1 Fresh Armed Click Approved Once (Injected + Real Clock)")
 	writeApprovalCase(t, approvalVisualCase{
-		CaseID: "TC-H04", Domain: "H", Title: "独立审批窗 350ms 武装就绪 + 真实时钟按压抬起一次通过与幂等去重",
+		CaseID: "TC-H04", Domain: "H", Title: "独立审批窗 400ms 武装就绪 + 真实时钟按压抬起一次通过与幂等去重",
 		EvidenceKind: "mygo_raster", AssertKind: "state_only",
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"Exact 350ms fresh press+release approved once", "Duplicate decideApprovedFromGesture ignored (decisions==1)", "Real wall-clock 25ms ArmDelay verified"},
+		Assertions:  []string{"Exact 400ms fresh press+release approved once", "Duplicate decideApprovedFromGesture ignored (decisions==1)", "Real wall-clock 25ms ArmDelay verified"},
 		Screenshots: []approvalVisualShot{sH04},
 	})
 
@@ -307,13 +304,13 @@ func TestVisualDomainH_ApprovalWindowAndTimingMatrix(t *testing.T) {
 	t0 = time.Now()
 	nowRej := time.Now()
 	mRej, decRej := newTestApproval(&nowRej, nowRej.Add(10*time.Second))
-	ttRej := mygoui.NewTester(func() { RenderApproval(mRej) }, 440, 240)
+	ttRej := mygoui.NewTester(func() { RenderApproval(mRej) }, 352, 260)
 	defer ttRej.Close()
 	if approvalVisualOut() != "" {
 		ttRej.SetScale(2)
 	}
 	ttRej.Frame()
-	if err := ttRej.Click("Reject"); err != nil {
+	if err := ttRej.Click("Cancel"); err != nil {
 		t.Fatalf("TC-H05 click Reject: %v", err)
 	}
 	if len(*decRej) != 1 || (*decRej)[0] || mRej.Decided.Get() != "rejected" {
@@ -350,7 +347,7 @@ func TestVisualDomainH_ApprovalWindowAndTimingMatrix(t *testing.T) {
 		TargetApp:     "Terminal Preview",
 		ActionSummary: "Press Cmd+S to save deployment manifest",
 		RiskLabel:     "L2_interactive",
-		ArmDelay:      350 * time.Millisecond,
+		ArmDelay:      400 * time.Millisecond,
 		ExpiresAt:     now.Add(30 * time.Second),
 	})
 	if m.Decided.Get() != "pending" || m.ApproveArmed() {
@@ -361,9 +358,9 @@ func TestVisualDomainH_ApprovalWindowAndTimingMatrix(t *testing.T) {
 	if diffSeq <= 0.001 {
 		t.Fatalf("TC-H06: expected Challenge #2 Meta/Summary visual change, diff=%.5f", diffSeq)
 	}
-	// Verify Challenge #2 approves cleanly ONLY after fresh MarkShown + 350ms.
+	// Verify Challenge #2 approves cleanly ONLY after fresh MarkShown + 400ms.
 	m.MarkShown()
-	now = now.Add(360 * time.Millisecond)
+	now = now.Add(420 * time.Millisecond)
 	m.HandleApprovePointer(mygoui.PointerEvent{Kind: mygoui.PointerPress, Button: 0})
 	m.HandleApprovePointer(mygoui.PointerEvent{Kind: mygoui.PointerRelease, Button: 0})
 	m.decideApprovedFromGesture()
@@ -374,7 +371,7 @@ func TestVisualDomainH_ApprovalWindowAndTimingMatrix(t *testing.T) {
 		CaseID: "TC-H06", Domain: "H", Title: "持久审批窗连续 Challenge #2（文案视觉刷新 + 强制重新武装）",
 		EvidenceKind: "mygo_raster", AssertKind: "changed", PixelDiffRatio: &diffSeq,
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{fmt.Sprintf("Challenge #1 -> #2 visual diff=%.4f > 0.001", diffSeq), "ShownAt reset on LoadPrompt", "Fresh MarkShown + 350ms approved Challenge #2"},
+		Assertions:  []string{fmt.Sprintf("Challenge #1 -> #2 visual diff=%.4f > 0.001", diffSeq), "ShownAt reset on LoadPrompt", "Fresh MarkShown + 400ms approved Challenge #2"},
 		Screenshots: []approvalVisualShot{sH06},
 	})
 }

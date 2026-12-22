@@ -30,7 +30,7 @@ func newTestApproval(now *time.Time, expiresAt time.Time) (*ApprovalModel, *[]bo
 		TargetApp:     "Mail",
 		ActionSummary: "Send email to external recipient",
 		RiskLabel:     "L3_high_risk",
-		ArmDelay:      350 * time.Millisecond,
+		ArmDelay:      400 * time.Millisecond,
 		ExpiresAt:     expiresAt,
 	}, func() time.Time { return *now })
 	m.OnDecision = func(approved bool) { decisions = append(decisions, approved) }
@@ -42,10 +42,10 @@ func TestApprovalRejectWorksImmediatelyBeforeArming(t *testing.T) {
 	now := time.Now()
 	m, decisions := newTestApproval(&now, time.Time{})
 	// Even before MarkShown (0ms), Reject MUST work immediately as fail-safe.
-	tester := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+	tester := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 	defer tester.Close()
 
-	if err := tester.Click("Reject"); err != nil {
+	if err := tester.Click("Cancel"); err != nil {
 		t.Fatalf("click Reject: %v", err)
 	}
 	if m.Decided.Get() != "rejected" || len(*decisions) != 1 || (*decisions)[0] {
@@ -55,31 +55,47 @@ func TestApprovalRejectWorksImmediatelyBeforeArming(t *testing.T) {
 
 func TestApprovalBlocksFocusedKeyboardEnterSpaceAndRepeat(t *testing.T) {
 	useEnglishLocale(t)
+	// 1. Default focus sits on left Cancel button so accidental Enter cancels (ASK-7 / 3A).
 	now := time.Now()
 	m, decisions := newTestApproval(&now, time.Time{})
 	m.MarkShown()
-	now = now.Add(500 * time.Millisecond) // Fully armed!
+	now = now.Add(500 * time.Millisecond)
 
-	tester := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+	tester := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 	defer tester.Close()
-
-	if err := tester.Focus("Approve Action"); err != nil {
-		t.Fatalf("Focus Approve Action: %v", err)
-	}
-
-	// Enter MUST NOT approve.
+	tester.Frame()
 	tester.Key(0, mygoui.KeyEnter)
-	tester.KeyRepeat(0, mygoui.KeyEnter)
-	if m.Decided.Get() != "pending" || len(*decisions) != 0 {
-		t.Fatalf("Enter must NEVER approve action; got decided=%s decisions=%v", m.Decided.Get(), *decisions)
+	if m.Decided.Get() != "rejected" || len(*decisions) != 1 || (*decisions)[0] {
+		t.Fatalf("default-focused Enter must cancel action; got decided=%s decisions=%v", m.Decided.Get(), *decisions)
 	}
 
-	// Space press + repeat + release MUST NOT approve.
-	tester.KeyPress(0, mygoui.KeySpace)
-	tester.KeyRepeat(0, mygoui.KeySpace)
-	tester.KeyRelease(0, mygoui.KeySpace)
-	if m.Decided.Get() != "pending" || len(*decisions) != 0 {
-		t.Fatalf("Space must NEVER approve action; got decided=%s decisions=%v", m.Decided.Get(), *decisions)
+	// 2. Before 400ms arming (and on key repeat), Enter/Space on Allow MUST be blocked.
+	now2 := time.Now()
+	m2, decisions2 := newTestApproval(&now2, time.Time{})
+	var gotOrigin domain.ApprovalOrigin
+	m2.OnDecisionWithOrigin = func(approved bool, _ string, origin domain.ApprovalOrigin) {
+		*decisions2 = append(*decisions2, approved)
+		gotOrigin = origin
+	}
+	m2.MarkShown()
+	tester2 := mygoui.NewTester(func() { RenderApproval(m2) }, 352, 260)
+	defer tester2.Close()
+	tester2.Frame()
+	if err := tester2.Focus("Allow"); err != nil {
+		t.Fatalf("Focus Allow: %v", err)
+	}
+	tester2.Key(0, mygoui.KeyEnter)
+	tester2.KeyRepeat(0, mygoui.KeyEnter)
+	tester2.KeyRepeat(0, mygoui.KeySpace)
+	if m2.Decided.Get() != "pending" || len(*decisions2) != 0 {
+		t.Fatalf("unarmed or repeat Enter/Space must NEVER approve; got decided=%s decisions=%v", m2.Decided.Get(), *decisions2)
+	}
+
+	// 3. After 400ms armed + scrolled-to-bottom, explicit non-repeat Enter on focused Allow approves with OriginKeyboard.
+	now2 = now2.Add(450 * time.Millisecond)
+	tester2.Key(0, mygoui.KeyEnter)
+	if m2.Decided.Get() != "approved" || len(*decisions2) != 1 || !(*decisions2)[0] || gotOrigin != domain.OriginKeyboard {
+		t.Fatalf("armed focused Allow Enter must approve with OriginKeyboard; got decided=%s decisions=%v origin=%s", m2.Decided.Get(), *decisions2, gotOrigin)
 	}
 }
 
@@ -90,10 +106,10 @@ func TestApprovalBlocksPrematurePreHeldDragOutAndCancelledGestures(t *testing.T)
 		now := time.Now()
 		m, decisions := newTestApproval(&now, time.Time{})
 		now = now.Add(1 * time.Second) // Window startup took 1s before actually showing!
-		tester := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+		tester := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 		defer tester.Close()
 
-		if err := tester.Click("Approve Action"); err != nil {
+		if err := tester.Click("Allow"); err != nil {
 			t.Fatalf("click: %v", err)
 		}
 		if m.Decided.Get() != "pending" || len(*decisions) != 0 {
@@ -106,16 +122,16 @@ func TestApprovalBlocksPrematurePreHeldDragOutAndCancelledGestures(t *testing.T)
 		now := time.Now()
 		m, decisions := newTestApproval(&now, time.Time{})
 		m.MarkShown()
-		tester := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+		tester := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 		defer tester.Close()
 
-		rect, ok := tester.Find("Approve Action")
+		rect, ok := tester.Find("Allow")
 		if !ok {
-			t.Fatal("Approve Action button not found")
+			t.Fatal("Allow button not found")
 		}
 		// Press at 0ms (unarmed).
 		tester.Press(rect.Center(), 0)
-		// Advance past 350ms arm delay while still holding mouse button.
+		// Advance past 400ms arm delay while still holding mouse button.
 		now = now.Add(400 * time.Millisecond)
 		// Release after arming.
 		tester.Release(rect.Center())
@@ -131,12 +147,12 @@ func TestApprovalBlocksPrematurePreHeldDragOutAndCancelledGestures(t *testing.T)
 		m, decisions := newTestApproval(&now, time.Time{})
 		m.MarkShown()
 		now = now.Add(400 * time.Millisecond)
-		tester := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+		tester := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 		defer tester.Close()
 
-		rect, ok := tester.Find("Approve Action")
+		rect, ok := tester.Find("Allow")
 		if !ok {
-			t.Fatal("Approve Action button not found")
+			t.Fatal("Allow button not found")
 		}
 		tester.Press(rect.Center(), 0)
 		tester.CancelPress()
@@ -170,10 +186,10 @@ func TestApprovalAcceptsFreshArmedClickOnceAndRespectsExpiry(t *testing.T) {
 	m.MarkShown()
 	now = now.Add(400 * time.Millisecond)
 
-	tester := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+	tester := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 	defer tester.Close()
 
-	if err := tester.Click("Approve Action"); err != nil {
+	if err := tester.Click("Allow"); err != nil {
 		t.Fatalf("armed click: %v", err)
 	}
 	if m.Decided.Get() != "approved" || len(*decisions) != 1 || !(*decisions)[0] {
@@ -181,7 +197,7 @@ func TestApprovalAcceptsFreshArmedClickOnceAndRespectsExpiry(t *testing.T) {
 	}
 
 	// Single-use: subsequent Reject does not emit a second decision.
-	if err := tester.Click("Reject"); err != nil {
+	if err := tester.Click("Cancel"); err != nil {
 		t.Fatalf("second click: %v", err)
 	}
 	if len(*decisions) != 1 {
@@ -193,10 +209,10 @@ func TestApprovalAcceptsFreshArmedClickOnceAndRespectsExpiry(t *testing.T) {
 	mExp, decExp := newTestApproval(&now2, now2.Add(500*time.Millisecond))
 	mExp.MarkShown()
 	now2 = now2.Add(600 * time.Millisecond)
-	tester2 := mygoui.NewTester(func() { RenderApproval(mExp) }, 440, 240)
+	tester2 := mygoui.NewTester(func() { RenderApproval(mExp) }, 352, 260)
 	defer tester2.Close()
 
-	if err := tester2.Click("Approve Action"); err != nil {
+	if err := tester2.Click("Allow"); err != nil {
 		t.Fatalf("click expired: %v", err)
 	}
 	if mExp.Decided.Get() == "approved" || len(*decExp) != 0 {
@@ -209,10 +225,10 @@ func TestApprovalAcceptsFreshArmedClickOnceAndRespectsExpiry(t *testing.T) {
 	mInv.MarkShown()
 	now3 = now3.Add(400 * time.Millisecond)
 	mInv.Invalidate()
-	tester3 := mygoui.NewTester(func() { RenderApproval(mInv) }, 440, 240)
+	tester3 := mygoui.NewTester(func() { RenderApproval(mInv) }, 352, 260)
 	defer tester3.Close()
 
-	if err := tester3.Click("Approve Action"); err != nil {
+	if err := tester3.Click("Allow"); err != nil {
 		t.Fatalf("click invalidated: %v", err)
 	}
 	if mInv.Decided.Get() != "expired" || len(*decInv) != 0 {
@@ -227,11 +243,11 @@ func TestApprovalPersistentModelHandlesSequentialChallengesAndReArms(t *testing.
 	m.MarkShown()
 	now = now.Add(400 * time.Millisecond)
 
-	tester := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+	tester := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 	defer tester.Close()
 
 	// Challenge 1: armed click approves.
-	if err := tester.Click("Approve Action"); err != nil {
+	if err := tester.Click("Allow"); err != nil {
 		t.Fatalf("challenge 1 click: %v", err)
 	}
 	if len(*decisions) != 1 || !(*decisions)[0] {
@@ -246,24 +262,24 @@ func TestApprovalPersistentModelHandlesSequentialChallengesAndReArms(t *testing.
 		TargetApp:     "Terminal",
 		ActionSummary: "Run build command",
 		RiskLabel:     "L3_high_risk",
-		ArmDelay:      350 * time.Millisecond,
+		ArmDelay:      400 * time.Millisecond,
 		ExpiresAt:     now.Add(10 * time.Second),
 	})
 	if m.Decided.Get() != "pending" || m.SummaryText.Get() != "Run build command" {
 		t.Fatalf("expected signal reset for challenge 2, got decided=%s summary=%q", m.Decided.Get(), m.SummaryText.Get())
 	}
 	// Click before MarkShown MUST be ignored.
-	if err := tester.Click("Approve Action"); err != nil {
+	if err := tester.Click("Allow"); err != nil {
 		t.Fatalf("unarmed challenge 2 click: %v", err)
 	}
 	if len(*decisions) != 1 {
 		t.Fatalf("challenge 2 must not approve before MarkShown, got %v", *decisions)
 	}
 
-	// MarkShown + wait 100ms (< 350ms) -> still blocked.
+	// MarkShown + wait 100ms (< 400ms) -> still blocked.
 	m.MarkShown()
 	now = now.Add(100 * time.Millisecond)
-	if err := tester.Click("Approve Action"); err != nil {
+	if err := tester.Click("Allow"); err != nil {
 		t.Fatalf("early challenge 2 click: %v", err)
 	}
 	if len(*decisions) != 1 {
@@ -272,7 +288,7 @@ func TestApprovalPersistentModelHandlesSequentialChallengesAndReArms(t *testing.
 
 	// Wait past arming delay -> Reject or Approve works cleanly.
 	now = now.Add(300 * time.Millisecond)
-	if err := tester.Click("Reject"); err != nil {
+	if err := tester.Click("Cancel"); err != nil {
 		t.Fatalf("challenge 2 reject: %v", err)
 	}
 	if len(*decisions) != 2 || (*decisions)[1] {
@@ -301,12 +317,12 @@ func TestApprovalWorksWithRealClockAcrossArmingDelay(t *testing.T) {
 		}
 	}
 
-	tester := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+	tester := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 	defer tester.Close()
 
 	m.MarkShown()
 	time.Sleep(35 * time.Millisecond)
-	if err := tester.Click("Approve Action"); err != nil {
+	if err := tester.Click("Allow"); err != nil {
 		t.Fatalf("real-clock armed click failed: %v", err)
 	}
 	if approvedCount != 1 || m.Decided.Get() != "approved" {
@@ -468,7 +484,7 @@ func TestTruncatedTypedEchoBlocksApprovalFailClosed(t *testing.T) {
 		TypedEcho:            overlong,
 		RequireScrollConfirm: false,
 		RiskLabel:            "L3_high_risk",
-		ArmDelay:             350 * time.Millisecond,
+		ArmDelay:             400 * time.Millisecond,
 		ExpiresAt:            now.Add(30 * time.Second),
 	}, func() time.Time { return now })
 	m.OnDecision = func(approved bool) { decisions = append(decisions, approved) }
@@ -480,7 +496,7 @@ func TestTruncatedTypedEchoBlocksApprovalFailClosed(t *testing.T) {
 		t.Fatalf("expected truncation warning %q, got %q", payloadTruncatedWarning, m.ErrorText.Get())
 	}
 
-	tt := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+	tt := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 	defer tt.Close()
 	m.MarkShown()
 	now = now.Add(500 * time.Millisecond)
@@ -499,8 +515,8 @@ func TestTruncatedTypedEchoBlocksApprovalFailClosed(t *testing.T) {
 	if m.ApproveArmed() {
 		t.Fatal("ApproveArmed MUST stay false fail-closed when TypedEcho is truncated")
 	}
-	if err := tt.Click("Approve Action"); err != nil {
-		t.Fatalf("click Approve Action on truncated payload: %v", err)
+	if err := tt.Click("Allow"); err != nil {
+		t.Fatalf("click Allow on truncated payload: %v", err)
 	}
 	if m.Decided.Get() != "pending" || len(decisions) != 0 {
 		t.Fatalf("truncated payload must NEVER be approved, got decided=%s decisions=%v", m.Decided.Get(), decisions)
@@ -513,7 +529,7 @@ func TestTruncatedTypedEchoBlocksApprovalFailClosed(t *testing.T) {
 	}
 
 	// Reject remains available immediately as fail-safe.
-	if err := tt.Click("Reject"); err != nil {
+	if err := tt.Click("Cancel"); err != nil {
 		t.Fatalf("click Reject on truncated payload: %v", err)
 	}
 	if m.Decided.Get() != "rejected" || len(decisions) != 1 || decisions[0] {
@@ -530,7 +546,7 @@ func TestTruncatedTypedEchoBlocksApprovalFailClosed(t *testing.T) {
 		TypedEcho:         overlong,
 		SensitiveRedacted: true,
 		RiskLabel:         "L3_high_risk",
-		ArmDelay:          350 * time.Millisecond,
+		ArmDelay:          400 * time.Millisecond,
 		ExpiresAt:         now.Add(30 * time.Second),
 	})
 	if m.PayloadTruncated || m.EchoText.Get() != "<redacted>" || m.ErrorText.Get() != "" {
@@ -543,7 +559,7 @@ func TestBlurDisarmsAndFocusRearmsFreshTimer(t *testing.T) {
 	now := time.Now()
 	m, decisions := newTestApproval(&now, now.Add(30*time.Second))
 
-	tt := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+	tt := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 	defer tt.Close()
 	m.MarkShown()
 	now = now.Add(400 * time.Millisecond)
@@ -594,8 +610,8 @@ func TestBlurDisarmsAndFocusRearmsFreshTimer(t *testing.T) {
 	if !m.ApproveArmed() {
 		t.Fatal("expected ApproveArmed=true after fresh ArmDelay + paint following refocus")
 	}
-	if err := tt.Click("Approve Action"); err != nil {
-		t.Fatalf("click Approve Action after refocus: %v", err)
+	if err := tt.Click("Allow"); err != nil {
+		t.Fatalf("click Allow after refocus: %v", err)
 	}
 	if m.Decided.Get() != "approved" || len(*decisions) != 1 || !(*decisions)[0] {
 		t.Fatalf("expected single approval after refocus, got decided=%s decisions=%v", m.Decided.Get(), *decisions)
@@ -610,7 +626,7 @@ func TestBlurDisarmsAndFocusRearmsFreshTimer(t *testing.T) {
 		ActionSummary:         "Confirm action",
 		RiskLabel:             "L3_high_risk",
 		RequirePaintedBarrier: true,
-		ArmDelay:              350 * time.Millisecond,
+		ArmDelay:              400 * time.Millisecond,
 		ExpiresAt:             now.Add(30 * time.Second),
 	}, func() time.Time { return now })
 	m2.MarkShown()
@@ -996,7 +1012,7 @@ func TestTruncatedActionSummaryBlocksApprovalFailClosed(t *testing.T) {
 		TargetApp:     "Notes",
 		ActionSummary: normalLong,
 		RiskLabel:     "L3_high_risk",
-		ArmDelay:      350 * time.Millisecond,
+		ArmDelay:      400 * time.Millisecond,
 		ExpiresAt:     now.Add(30 * time.Second),
 	}, func() time.Time { return now })
 	if mOK.PayloadTruncated {
@@ -1016,7 +1032,7 @@ func TestTruncatedActionSummaryBlocksApprovalFailClosed(t *testing.T) {
 		TargetApp:     "Notes",
 		ActionSummary: overlong,
 		RiskLabel:     "L3_high_risk",
-		ArmDelay:      350 * time.Millisecond,
+		ArmDelay:      400 * time.Millisecond,
 		ExpiresAt:     now.Add(30 * time.Second),
 	}, func() time.Time { return now })
 	m.OnDecision = func(approved bool) { decisions = append(decisions, approved) }
@@ -1038,7 +1054,7 @@ func TestReopenForRetryRestartsArmDelay(t *testing.T) {
 	useEnglishLocale(t)
 	now := time.Now()
 	m, decisions := newTestApproval(&now, now.Add(30*time.Second))
-	tt := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+	tt := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 	defer tt.Close()
 
 	m.MarkShown()
@@ -1065,7 +1081,7 @@ func TestReopenForRetryRestartsArmDelay(t *testing.T) {
 	if m.ApproveArmed() {
 		t.Fatal("ReopenForRetry + MarkShown MUST still block instantaneous Approve click until ArmDelay elapses")
 	}
-	if err := tt.Click("Approve Action"); err != nil {
+	if err := tt.Click("Allow"); err != nil {
 		t.Fatalf("click Approve immediately after ReopenForRetry: %v", err)
 	}
 	if len(*decisions) != 0 {
@@ -1073,12 +1089,12 @@ func TestReopenForRetryRestartsArmDelay(t *testing.T) {
 	}
 
 	// After ArmDelay elapses again, a fresh armed gesture succeeds.
-	now = now.Add(350 * time.Millisecond)
+	now = now.Add(400 * time.Millisecond)
 	tt.Frame()
 	if !m.ApproveArmed() {
 		t.Fatal("expected armed once fresh ArmDelay elapses after ReopenForRetry")
 	}
-	if err := tt.Click("Approve Action"); err != nil {
+	if err := tt.Click("Allow"); err != nil {
 		t.Fatalf("click Approve after ArmDelay: %v", err)
 	}
 	if len(*decisions) != 1 || !(*decisions)[0] {
@@ -1114,7 +1130,7 @@ func TestApprovalChallengeEnforcesPaintedBarrierAndClearsAfterRender(t *testing.
 		t.Fatal("ApproveArmed must remain false until first painted frame satisfies barrier")
 	}
 
-	tt := mygoui.NewTester(func() { RenderApproval(m) }, 440, 240)
+	tt := mygoui.NewTester(func() { RenderApproval(m) }, 352, 260)
 	defer tt.Close()
 	tt.Frame()
 	tt.Frame()
@@ -1137,8 +1153,8 @@ func TestApprovalChallengeEnforcesPaintedBarrierAndClearsAfterRender(t *testing.
 	if !m.ApproveArmed() {
 		t.Fatal("expected ApproveArmed=true after fresh painted frame following refocus")
 	}
-	if err := tt.Click("Approve Action"); err != nil {
-		t.Fatalf("click Approve Action after painted barrier satisfied: %v", err)
+	if err := tt.Click("Allow"); err != nil {
+		t.Fatalf("click Allow after painted barrier satisfied: %v", err)
 	}
 	if m.Decided.Get() != "approved" || len(decisions) != 1 || !decisions[0] {
 		t.Fatalf("expected approval after painted barrier, got decided=%s decisions=%v", m.Decided.Get(), decisions)

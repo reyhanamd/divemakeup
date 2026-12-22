@@ -92,10 +92,7 @@ func (e *linuxExecutor) moveTo(ctx context.Context, be linuxInputBackend, to dom
 	e.mu.Lock()
 	from := e.lastPoint
 	e.mu.Unlock()
-	pts, stepDelay := InterpolatePath(from, to, preset)
-	if e.opts.StepIntervalOverride > 0 {
-		stepDelay = e.opts.StepIntervalOverride
-	}
+	pts, stepDelay := interpolatePathForOptions(from, to, preset, e.opts)
 	for i, pt := range pts {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -127,6 +124,9 @@ func (e *linuxExecutor) Execute(ctx context.Context, act domain.Action) (domain.
 func (e *linuxExecutor) ExecuteWithProgress(ctx context.Context, act domain.Action) (domain.Outcome, broker.ExecProgress, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.OutcomeNotStarted, broker.ExecProgress{}, err
+	}
+	if handled, out, err := handleOpenskyAction(ctx, act, e.opts); handled {
+		return out, broker.ExecProgress{}, err
 	}
 
 	switch act.Kind {

@@ -632,6 +632,7 @@ func TestV079DaemonApprovalChallengePayloadFields(t *testing.T) {
 		CurrentSafetyMode: "relaxed_safe",
 	}
 	var _ = ipc.ApprovalDecisionPayload{
+		Origin:        domain.OriginPhysicalPointer,
 		SetSafetyMode: "full_auto",
 	}
 }

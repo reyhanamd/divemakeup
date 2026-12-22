@@ -139,6 +139,7 @@ func TestV079ApprovalFocusBounceTargetRevAndPatchVerification(t *testing.T) {
 		}
 		submittedAt = time.Now()
 		res, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,
@@ -209,6 +210,7 @@ func TestV079ApprovalFocusBounceTargetRevAndPatchVerification(t *testing.T) {
 			t.Fatalf("Propose: %v", err)
 		}
 		_, err = b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,
@@ -272,6 +274,7 @@ func TestV079ApprovalFocusBounceTargetRevAndPatchVerification(t *testing.T) {
 			t.Fatalf("Propose: %v", err)
 		}
 		_, err = b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,
@@ -326,6 +329,7 @@ func TestV079ApprovalFocusBounceTargetRevAndPatchVerification(t *testing.T) {
 		}
 		focusRev = 3
 		res, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,
@@ -346,6 +350,7 @@ func TestV079ApprovalFocusBounceTargetRevAndPatchVerification(t *testing.T) {
 		focusRev = 2
 		focusBounds = domain.Rect{X: 25, Y: 0, Width: 800, Height: 600}
 		if _, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,

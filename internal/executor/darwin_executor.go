@@ -642,10 +642,7 @@ func (e *darwinExecutor) postMouse(evType uint32, pt domain.Point, btn uint32, c
 
 func (e *darwinExecutor) moveTo(ctx context.Context, to domain.Point, preset domain.SpeedPreset, dragged bool) error {
 	from := e.currentLocation()
-	pts, stepDelay := InterpolatePath(from, to, preset)
-	if e.opts.StepIntervalOverride > 0 {
-		stepDelay = e.opts.StepIntervalOverride
-	}
+	pts, stepDelay := interpolatePathForOptions(from, to, preset, e.opts)
 	evType := kCGEventMouseMoved
 	if dragged {
 		evType = kCGEventLeftDragged
@@ -1183,6 +1180,9 @@ func (e *darwinExecutor) ExecuteWithProgress(ctx context.Context, act domain.Act
 			}
 		}
 		return domain.OutcomeFailed, broker.ExecProgress{}, fmt.Errorf("darwin open_app failed for %q: %w", cleanApp, lastErr)
+	}
+	if handled, out, err := handleOpenskyAction(ctx, act, e.opts); handled {
+		return out, broker.ExecProgress{}, err
 	}
 
 	if err := globalDarwinExec.init(); err != nil {

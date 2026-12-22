@@ -270,10 +270,7 @@ func makeKeyInput(vk, scan uint16, flags uint32, extra uintptr) winInput {
 func (e *windowsExecutor) moveTo(ctx context.Context, to domain.Point, preset domain.SpeedPreset) error {
 	vx, vy, vw, vh := e.virtualDesktopBounds()
 	from := e.currentLocation()
-	pts, stepDelay := InterpolatePath(from, to, preset)
-	if e.opts.StepIntervalOverride > 0 {
-		stepDelay = e.opts.StepIntervalOverride
-	}
+	pts, stepDelay := interpolatePathForOptions(from, to, preset, e.opts)
 	for i, pt := range pts {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -528,6 +525,9 @@ func (e *windowsExecutor) Execute(ctx context.Context, act domain.Action) (domai
 func (e *windowsExecutor) ExecuteWithProgress(ctx context.Context, act domain.Action) (domain.Outcome, broker.ExecProgress, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.OutcomeNotStarted, broker.ExecProgress{}, err
+	}
+	if handled, out, err := handleOpenskyAction(ctx, act, e.opts); handled {
+		return out, broker.ExecProgress{}, err
 	}
 	initWindowsDPIAwareness()
 	if err := checkWindowsProtectedBandOrDesktop(); err != nil {

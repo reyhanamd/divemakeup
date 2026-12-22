@@ -49,12 +49,123 @@ const (
 
 // ActionFloorVerdict is the deterministic, non-bypassable floor classification of an ActionProposal.
 type ActionFloorVerdict struct {
-	HardFloor       bool
-	NeedsHand       bool // Requires physical pointer approval in cmd/dive-approval; voice approval FORBIDDEN!
-	FloorCategory   string
-	EffectiveRisk   domain.ActionRisk
-	RequireApproval bool
-	Reason          string
+	HardFloor           bool
+	NeedsHand           bool // Requires physical pointer/keyboard approval in cmd/dive-approval; voice approval FORBIDDEN!
+	VoiceAllowPermitted bool // ASK-6: true only for agree/move/send/record (never pay/delete/run/unreadable).
+	EffectiveEffect     domain.ActionEffect
+	FloorCategory       string
+	QuestionHeading     string
+	CancelVerb          string
+	EffectiveRisk       domain.ActionRisk
+	RequireApproval     bool
+	Reason              string
+}
+
+func effectForFloorCategory(cat string, act domain.Action) domain.ActionEffect {
+	base := domain.EffectNothing
+	if act.Kind == domain.ActionRecord {
+		base = domain.EffectRecord
+	}
+	switch cat {
+	case "pay":
+		base = domain.EscalateEffect(base, domain.EffectPay)
+	case "delete":
+		base = domain.EscalateEffect(base, domain.EffectDelete)
+	case "run", "terminal_run", "high_risk_app", "invalid_open_app", "invalid_open_url", "credential", "admin":
+		base = domain.EscalateEffect(base, domain.EffectRun)
+	case "send", "chat_send":
+		base = domain.EscalateEffect(base, domain.EffectSend)
+	case "record":
+		base = domain.EscalateEffect(base, domain.EffectRecord)
+	case "move":
+		base = domain.EscalateEffect(base, domain.EffectMove)
+	case "agree":
+		base = domain.EscalateEffect(base, domain.EffectAgree)
+	}
+	return domain.EscalateEffect(base, act.Effect)
+}
+
+func pairedApprovalCopyForEffect(effect domain.ActionEffect, act domain.Action) (heading, cancelVerb string) {
+	switch effect {
+	case domain.EffectPay:
+		return "Pay this?", "Don't pay"
+	case domain.EffectDelete:
+		return "Delete this?", "Keep it"
+	case domain.EffectRun:
+		return "Run command?", "Don't run"
+	case domain.EffectSend:
+		return "Send this?", "Don't send"
+	case domain.EffectRecord:
+		return "Record your screen?", "Don't record"
+	case domain.EffectMove:
+		return "Move this?", "Cancel"
+	case domain.EffectAgree:
+		return "Allow this?", "Cancel"
+	}
+	switch act.Kind {
+	case domain.ActionClick, domain.ActionDoubleClick, domain.ActionRightClick:
+		return "Click this?", "Cancel"
+	case domain.ActionText:
+		return "Type this?", "Cancel"
+	case domain.ActionHotkey, domain.ActionPress:
+		return "Press these keys?", "Cancel"
+	case domain.ActionRecord:
+		return "Record your screen?", "Don't record"
+	default:
+		return "Allow this?", "Cancel"
+	}
+}
+
+func finalizeFloorVerdict(v ActionFloorVerdict, act domain.Action) ActionFloorVerdict {
+	eff := effectForFloorCategory(v.FloorCategory, act)
+	v.EffectiveEffect = eff
+	// ASK-6: pay, delete, run, unreadable/unnamed clicks, sensitive hard-floor windows, and
+	// web-tainted escalations strictly forbid voice approval.
+	unreadableOrSensitive := v.FloorCategory == "unnamed_click" ||
+		v.FloorCategory == "web_tainted_escalation" ||
+		v.FloorCategory == "window_close" ||
+		v.FloorCategory == "app_switcher" ||
+		v.FloorCategory == "password" ||
+		v.FloorCategory == "auth" ||
+		v.FloorCategory == "payment" ||
+		v.FloorCategory == "credential" ||
+		v.FloorCategory == "admin" ||
+		v.FloorCategory == "high_risk_irreversible" ||
+		v.FloorCategory == "high_risk_app" ||
+		v.FloorCategory == "terminal_run" ||
+		v.FloorCategory == "invalid_open_app" ||
+		v.FloorCategory == "invalid_open_url"
+	if !eff.VoiceAllowPermitted() || unreadableOrSensitive {
+		v.VoiceAllowPermitted = false
+		v.NeedsHand = true
+	} else if v.RequireApproval {
+		// ASK-6: Only explicit voice-allowable categories (send, chat_send, move, record, agree,
+		// or non-unnamed forced click) permit OriginVoice. Preserve NeedsHand=true on any other
+		// escalated L3/repeat-click challenge (never silently downgrade NeedsHand!).
+		switch v.FloorCategory {
+		case "send", "chat_send", "move", "record", "agree":
+			v.VoiceAllowPermitted = true
+			v.NeedsHand = false
+		case "forced_approval":
+			if !v.NeedsHand {
+				v.VoiceAllowPermitted = true
+			}
+		default:
+			if v.NeedsHand {
+				v.VoiceAllowPermitted = false
+			}
+		}
+	}
+	if v.QuestionHeading == "" || v.CancelVerb == "" {
+		h, cv := pairedApprovalCopyForEffect(eff, act)
+		if v.QuestionHeading == "" {
+			v.QuestionHeading = h
+		}
+		if v.CancelVerb == "" {
+			v.CancelVerb = cv
+		}
+	}
+	return v
 }
 
 // 8-language high-risk verb matrix (EN, ZH-CN, ZH-TW, JA, DE, KO, ES, FR).
@@ -302,8 +413,39 @@ func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier Appr
 		act.Keys = domain.CanonicalizeActionKeys(act.Keys, runtime.GOOS)
 	}
 
-	// 0. Full-auto unattended VM tier: skip all approval popups except malformed/disallowed
-	// open_app / open_url targets (fail-closed against javascript:/file:/path traversal).
+	// -1. Forced human approval (ASK-11 / NUM-3 / FLOW-3): evaluated BEFORE ApprovalTierFullAuto ("Never")!
+	// Numbers clicks and workflow click/type/press steps ALWAYS require human approval even in Never.
+	if act.ForceApproval {
+		v.HardFloor = true
+		v.RequireApproval = true
+		if v.EffectiveRisk < domain.RiskL2Interactive {
+			v.EffectiveRisk = domain.RiskL2Interactive
+		}
+		eff := effectForFloorCategory("", act)
+		if !eff.VoiceAllowPermitted() {
+			v.NeedsHand = true
+			v.FloorCategory = string(eff)
+		} else if act.Kind == domain.ActionClick || act.Kind == domain.ActionDoubleClick || act.Kind == domain.ActionRightClick {
+			if strings.TrimSpace(act.Summary) == "" {
+				v.NeedsHand = true
+				v.FloorCategory = "unnamed_click"
+			} else if eff == domain.EffectNothing {
+				v.VoiceAllowPermitted = true
+				v.FloorCategory = "forced_approval"
+			} else {
+				v.VoiceAllowPermitted = true
+				v.FloorCategory = string(eff)
+			}
+		} else {
+			v.VoiceAllowPermitted = eff.VoiceAllowPermitted()
+			v.FloorCategory = "forced_approval"
+		}
+		v.Reason = "forced_human_approval"
+		return finalizeFloorVerdict(v, act)
+	}
+
+	// 0. Full-auto unattended VM tier ("Never"): skip approval popups except malformed/disallowed
+	// open_app / open_url targets (fail-closed against javascript:/file:/path traversal) and ForceApproval above.
 	if tier == ApprovalTierFullAuto {
 		if act.Kind != domain.ActionOpenURL && strings.TrimSpace(act.App) != "" {
 			v.HardFloor = true
@@ -312,7 +454,7 @@ func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier Appr
 			v.EffectiveRisk = domain.RiskL3HighRisk
 			v.RequireApproval = true
 			v.Reason = "invalid_open_url_browser_target"
-			return v
+			return finalizeFloorVerdict(v, act)
 		}
 		if act.DisableBrowserInheritance && (act.Kind != domain.ActionOpenURL || strings.TrimSpace(act.App) != "") {
 			v.HardFloor = true
@@ -321,7 +463,7 @@ func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier Appr
 			v.EffectiveRisk = domain.RiskL3HighRisk
 			v.RequireApproval = true
 			v.Reason = "invalid_open_url_browser_target"
-			return v
+			return finalizeFloorVerdict(v, act)
 		}
 		if act.Kind == domain.ActionOpenApp {
 			if _, _, err := domain.ValidateOpenAppTarget(act.Text); err != nil {
@@ -331,7 +473,7 @@ func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier Appr
 				v.EffectiveRisk = domain.RiskL3HighRisk
 				v.RequireApproval = true
 				v.Reason = "invalid_open_app_target"
-				return v
+				return finalizeFloorVerdict(v, act)
 			}
 		}
 		if act.Kind == domain.ActionOpenURL {
@@ -342,7 +484,7 @@ func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier Appr
 				v.EffectiveRisk = domain.RiskL3HighRisk
 				v.RequireApproval = true
 				v.Reason = "invalid_open_url_target"
-				return v
+				return finalizeFloorVerdict(v, act)
 			}
 			if strings.TrimSpace(act.App) != "" {
 				if _, err := domain.ValidateOpenURLBrowserTarget(act.App, runtime.GOOS); err != nil {
@@ -352,12 +494,13 @@ func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier Appr
 					v.EffectiveRisk = domain.RiskL3HighRisk
 					v.RequireApproval = true
 					v.Reason = "invalid_open_url_browser_target"
-					return v
+					return finalizeFloorVerdict(v, act)
 				}
 			}
 		}
 		return ActionFloorVerdict{
 			EffectiveRisk:   act.BaseRisk,
+			EffectiveEffect: effectForFloorCategory("", act),
 			RequireApproval: false,
 			HardFloor:       false,
 			NeedsHand:       false,
@@ -595,7 +738,34 @@ func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier Appr
 		v.EffectiveRisk = domain.RiskL3HighRisk
 		v.RequireApproval = true
 		v.Reason = "explicit_high_risk_or_irreversible"
-		return v
+		return finalizeFloorVerdict(v, act)
+	}
+
+	// 6b. Monotonic declared ActionEffect escalation (ASK-8 / §6.1):
+	// Declared effects can ONLY add approval prompts, never reduce them.
+	// pay/delete/run -> NeedsHand=true, VoiceAllowPermitted=false.
+	// send/move/record/agree -> RequireApproval=true, VoiceAllowPermitted=true (unless stricter rule hit above).
+	declaredEff := effectForFloorCategory("", act)
+	switch declaredEff {
+	case domain.EffectPay, domain.EffectDelete, domain.EffectRun:
+		v.HardFloor = true
+		v.NeedsHand = true
+		v.VoiceAllowPermitted = false
+		v.FloorCategory = string(declaredEff)
+		v.EffectiveRisk = domain.RiskL3HighRisk
+		v.RequireApproval = true
+		v.Reason = "declared_effect_" + string(declaredEff)
+		return finalizeFloorVerdict(v, act)
+	case domain.EffectSend, domain.EffectMove, domain.EffectRecord, domain.EffectAgree:
+		v.HardFloor = true
+		v.VoiceAllowPermitted = true
+		v.FloorCategory = string(declaredEff)
+		if v.EffectiveRisk < domain.RiskL2Interactive {
+			v.EffectiveRisk = domain.RiskL2Interactive
+		}
+		v.RequireApproval = true
+		v.Reason = "declared_effect_" + string(declaredEff)
+		return finalizeFloorVerdict(v, act)
 	}
 
 	// 7. Non-floor actions follow the active approval tier.
@@ -610,16 +780,17 @@ func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier Appr
 		v.RequireApproval = v.EffectiveRisk >= domain.RiskL2Interactive
 		v.Reason = "standard_tier"
 	}
-	return v
+	return finalizeFloorVerdict(v, act)
 }
 
-// ValidateApprovalOrigin enforces that needsHand / hard-floor actions can ONLY be approved by a
-// fresh physical pointer gesture inside cmd/dive-approval — NEVER by voice confirmation.
+// ValidateApprovalOrigin enforces that needsHand / non-voice-permitted actions can ONLY be approved
+// by a fresh physical pointer gesture or explicit keyboard shortcut inside cmd/dive-approval —
+// NEVER by voice confirmation, and empty/unknown origins always fail closed (ASK-6).
 func ValidateApprovalOrigin(verdict ActionFloorVerdict, origin ApprovalOrigin) error {
-	if verdict.NeedsHand && origin == OriginVoice {
+	if !origin.IsValid() {
 		return ErrVoiceApprovalForbidden
 	}
-	if origin != OriginPhysicalPointer && origin != OriginVoice {
+	if origin == OriginVoice && (verdict.NeedsHand || !verdict.VoiceAllowPermitted) {
 		return ErrVoiceApprovalForbidden
 	}
 	return nil

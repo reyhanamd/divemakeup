@@ -391,6 +391,7 @@ func TestApprovalIsolationAndReplayProtection(t *testing.T) {
 		Role:        domain.RoleUI,
 		InstanceGen: 1,
 	}, ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    latestPrompt.ChallengeID,
 		ChallengeNonce: latestPrompt.ChallengeNonce,
 		Epoch:          latestPrompt.Epoch,
@@ -402,6 +403,7 @@ func TestApprovalIsolationAndReplayProtection(t *testing.T) {
 	// Modal appearing before approval submission MUST reject post-approval execution AND consume challenge.
 	modalOccluding.Store(true)
 	if _, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    latestPrompt.ChallengeID,
 		ChallengeNonce: latestPrompt.ChallengeNonce,
 		Epoch:          latestPrompt.Epoch,
@@ -413,6 +415,7 @@ func TestApprovalIsolationAndReplayProtection(t *testing.T) {
 	// Replaying consumed challenge after modal clears MUST fail.
 	modalOccluding.Store(false)
 	if _, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    latestPrompt.ChallengeID,
 		ChallengeNonce: latestPrompt.ChallengeNonce,
 		Epoch:          latestPrompt.Epoch,
@@ -473,6 +476,7 @@ func TestDuplicatePendingActionIDAndMissingActionID(t *testing.T) {
 
 	// Approve once -> executes once.
 	res, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    firstPrompt.ChallengeID,
 		ChallengeNonce: firstPrompt.ChallengeNonce,
 		Epoch:          firstPrompt.Epoch,
@@ -544,6 +548,7 @@ func TestApprovalTargetInstanceChanged(t *testing.T) {
 			}
 
 			_, err = b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+				Origin:         OriginPhysicalPointer,
 				ChallengeID:    prompt.ChallengeID,
 				ChallengeNonce: prompt.ChallengeNonce,
 				Epoch:          prompt.Epoch,
@@ -609,6 +614,7 @@ func TestApprovalAfterProposalDeadlineAndPolicyChange(t *testing.T) {
 	}
 	now = now.Add(15 * time.Second)
 	if _, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    prompt.ChallengeID,
 		ChallengeNonce: prompt.ChallengeNonce,
 		Epoch:          prompt.Epoch,
@@ -632,6 +638,7 @@ func TestApprovalAfterProposalDeadlineAndPolicyChange(t *testing.T) {
 	}
 	b.BumpPolicyRevision()
 	if _, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    prompt.ChallengeID,
 		ChallengeNonce: prompt.ChallengeNonce,
 		Epoch:          prompt.Epoch,
@@ -655,6 +662,7 @@ func TestApprovalAfterProposalDeadlineAndPolicyChange(t *testing.T) {
 	}
 	b.quiet.RecordPointer()
 	if _, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    prompt.ChallengeID,
 		ChallengeNonce: prompt.ChallengeNonce,
 		Epoch:          prompt.Epoch,
@@ -697,6 +705,7 @@ func TestApprovalActionImmutable(t *testing.T) {
 	prop.Action.Text = "malicious"
 
 	if _, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    prompt.ChallengeID,
 		ChallengeNonce: prompt.ChallengeNonce,
 		Epoch:          prompt.Epoch,
@@ -801,6 +810,7 @@ func TestLedgerPersistenceFailureAndReleaseFailureRetainsOwnership(t *testing.T)
 		t.Fatalf("Propose: %v", err)
 	}
 	_, err = b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    prompt.ChallengeID,
 		ChallengeNonce: prompt.ChallengeNonce,
 		Epoch:          prompt.Epoch,
@@ -929,6 +939,7 @@ func TestTakeoverDuringExecutionCancelsAndSerializesCleanup(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		_, _ = b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    prompt.ChallengeID,
 			ChallengeNonce: prompt.ChallengeNonce,
 			Epoch:          prompt.Epoch,
@@ -1031,6 +1042,7 @@ func TestUnknownIrreversibleDeduplication(t *testing.T) {
 		PrincipalID: "approval-ui-1",
 		Role:        domain.RoleApproval,
 	}, ApprovalSubmission{
+		Origin:         OriginPhysicalPointer,
 		ChallengeID:    prompt.ChallengeID,
 		ChallengeNonce: prompt.ChallengeNonce,
 		Epoch:          prompt.Epoch,
@@ -1330,6 +1342,7 @@ func TestV071RepeatClickGuardAuthoritativeAndConcurrent(t *testing.T) {
 		}
 		// Reject d2 so we can test ActionRightClick as well.
 		if _, err := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    lastPrompt.ChallengeID,
 			ChallengeNonce: lastPrompt.ChallengeNonce,
 			Epoch:          lastPrompt.Epoch,

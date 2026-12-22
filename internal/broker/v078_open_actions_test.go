@@ -172,6 +172,7 @@ func TestV078OpenURLRejectionsAndSensitiveEscalation(t *testing.T) {
 		prompts := getPrompts()
 		p := prompts[len(prompts)-1]
 		if _, sErr := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+			Origin:         OriginPhysicalPointer,
 			ChallengeID:    p.ChallengeID,
 			ChallengeNonce: p.ChallengeNonce,
 			Epoch:          p.Epoch,
@@ -248,6 +249,7 @@ func TestV078OpenAppHighRiskShellEscalatesToL3Approval(t *testing.T) {
 			}
 		default:
 			if _, dErr := b.SubmitApproval(context.Background(), approverPrincipal(), ApprovalSubmission{
+				Origin:         OriginPhysicalPointer,
 				ChallengeID:    p.ChallengeID,
 				ChallengeNonce: p.ChallengeNonce,
 				Epoch:          p.Epoch,
