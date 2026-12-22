@@ -268,8 +268,8 @@ async function main() {
     '',
   ].join('\n');
 
-  fs.writeFileSync(path.join(outDir, 'midscene_ux_report.md'), uxMd, 'utf8');
-  fs.writeFileSync(
+  await fs.promises.writeFile(path.join(outDir, 'midscene_ux_report.md'), uxMd, 'utf8');
+  await fs.promises.writeFile(
     path.join(outDir, 'midscene_ux_report.json'),
     JSON.stringify({ modelName, modelFamily, duration_ms: durMs, passed: allPassed, uxScores, steps }, null, 2),
     'utf8'
@@ -295,7 +295,7 @@ async function main() {
     ux_scores: uxScores,
     timestamp_utc: new Date().toISOString(),
   };
-  fs.writeFileSync(path.join(casesDir, 'TC-P03.json'), JSON.stringify(caseObj, null, 2), 'utf8');
+  await fs.promises.writeFile(path.join(casesDir, 'TC-P03.json'), JSON.stringify(caseObj, null, 2), 'utf8');
   console.log(`MIDSCENE_E2E_RESULT: status=${caseObj.status} overall=${uxScores?.overall ?? 'N/A'} duration_ms=${durMs}`);
   process.exit(allPassed ? 0 : 1);
 }
