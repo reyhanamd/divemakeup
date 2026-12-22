@@ -1170,13 +1170,13 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 		AllowedBinDir: binDir,
 		TicketDir:     filepath.Join(filepath.Dir(socketPath), "t"),
 		BrokerConfig: broker.Config{
-			SessionID:              sessionID,
-			Epochs:                 epochs,
-			Ledger:                 ledger,
-			Executor:               execRunner,
-			Verifier:               liveVerifier,
-			WindowLockObserver:     windowLockObserver,
-			ObserverFn:             brokerObserver,
+			SessionID:          sessionID,
+			Epochs:             epochs,
+			Ledger:             ledger,
+			Executor:           execRunner,
+			Verifier:           liveVerifier,
+			WindowLockObserver: windowLockObserver,
+			ObserverFn:         brokerObserver,
 			UIElementsFn: func(ctx context.Context, pid int) ([]ipc.ObservedUIElement, error) {
 				snap, err := observe.SnapshotUIElements(ctx, axRunner, pid)
 				if err != nil {

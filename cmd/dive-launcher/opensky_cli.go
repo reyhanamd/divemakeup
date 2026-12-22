@@ -28,12 +28,12 @@ import (
 )
 
 const (
-	cliExitOK             = 0
-	cliExitFailed         = 1
-	cliExitUsage          = 2
-	cliExitDenied         = 3
-	cliExitInterrupted    = 130
-	defaultCLITTYTimeout  = 15 * time.Second
+	cliExitOK            = 0
+	cliExitFailed        = 1
+	cliExitUsage         = 2
+	cliExitDenied        = 3
+	cliExitInterrupted   = 130
+	defaultCLITTYTimeout = 15 * time.Second
 )
 
 var (
