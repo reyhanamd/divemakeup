@@ -12,6 +12,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { agentForComputer } from '@midscene/computer';
@@ -268,8 +269,8 @@ async function main() {
     '',
   ].join('\n');
 
-  fs.writeFileSync(path.join(outDir, 'midscene_ux_report.md'), uxMd, 'utf8');
-  fs.writeFileSync(
+  await fsPromises.writeFile(path.join(outDir, 'midscene_ux_report.md'), uxMd, 'utf8');
+  await fsPromises.writeFile(
     path.join(outDir, 'midscene_ux_report.json'),
     JSON.stringify({ modelName, modelFamily, duration_ms: durMs, passed: allPassed, uxScores, steps }, null, 2),
     'utf8'
@@ -295,7 +296,7 @@ async function main() {
     ux_scores: uxScores,
     timestamp_utc: new Date().toISOString(),
   };
-  fs.writeFileSync(path.join(casesDir, 'TC-P03.json'), JSON.stringify(caseObj, null, 2), 'utf8');
+  await fsPromises.writeFile(path.join(casesDir, 'TC-P03.json'), JSON.stringify(caseObj, null, 2), 'utf8');
   console.log(`MIDSCENE_E2E_RESULT: status=${caseObj.status} overall=${uxScores?.overall ?? 'N/A'} duration_ms=${durMs}`);
   process.exit(allPassed ? 0 : 1);
 }
