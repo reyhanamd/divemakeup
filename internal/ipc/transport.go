@@ -868,6 +868,15 @@ func (c *Client) readLoop() {
 				select {
 				case c.voiceIntents <- vi:
 				default:
+					// Keep-latest eviction prevents silently dropping a newer voice "allow"/"deny" intent.
+					select {
+					case <-c.voiceIntents:
+					default:
+					}
+					select {
+					case c.voiceIntents <- vi:
+					default:
+					}
 				}
 				continue
 			}

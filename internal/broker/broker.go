@@ -146,6 +146,9 @@ type ApprovalPrompt struct {
 	CurrentSafetyMode    string
 	ExpiresAt            time.Time
 	VoiceAllowPermitted  bool
+	EffectiveEffect      domain.ActionEffect
+	FloorCategory        string
+	TargetRect           *domain.Rect
 	QuestionHeading      string
 	CancelVerb           string
 	TimeoutMs            int
@@ -281,6 +284,7 @@ type SafetyBroker struct {
 	patchSampler           PatchSampler
 	windowLockObserver     func(ctx context.Context) (domain.ObservationSnapshot, error)
 	observerFn             func(ctx context.Context, includeImage bool, maxEdge int) (domain.ObservationSnapshot, error)
+	uiElementsFn           func(ctx context.Context, pid int) ([]ipc.ObservedUIElement, error)
 	preDispatchSettleDelay time.Duration
 	postApprovalFocusWait  time.Duration
 	approvalSink           func(ApprovalPrompt)
@@ -349,6 +353,7 @@ type Config struct {
 	PatchSampler           PatchSampler
 	WindowLockObserver     func(ctx context.Context) (domain.ObservationSnapshot, error)
 	ObserverFn             func(ctx context.Context, includeImage bool, maxEdge int) (domain.ObservationSnapshot, error)
+	UIElementsFn           func(ctx context.Context, pid int) ([]ipc.ObservedUIElement, error)
 	SelfPIDs               []int
 	PreDispatchSettleDelay time.Duration // Clamped <= MaxPreDispatchSettleDelay (150ms); waits BEFORE final sample (Codex P0-2).
 	PostApprovalFocusWait  time.Duration // Clamped <= MaxPostApprovalFocusWait (400ms); bounded one-shot focus recovery after approval dismissal.
@@ -436,6 +441,7 @@ func NewSafetyBroker(cfg Config) (*SafetyBroker, error) {
 		patchSampler:           cfg.PatchSampler,
 		windowLockObserver:     cfg.WindowLockObserver,
 		observerFn:             cfg.ObserverFn,
+		uiElementsFn:           cfg.UIElementsFn,
 		preDispatchSettleDelay: settleDelay,
 		postApprovalFocusWait:  focusWait,
 		approvalSink:           cfg.ApprovalSink,
@@ -640,6 +646,9 @@ func isWindowLockEscapeHotkey(act domain.Action) bool {
 		if pk == "h" && mods["cmd"] {
 			return true
 		}
+		if pk == "q" && (mods["cmd"] || mods["ctrl"]) {
+			return true
+		}
 		if pk == "escape" && (mods["alt"] || mods["ctrl"]) {
 			return true
 		}
@@ -659,6 +668,16 @@ func isWindowLockAllowedAction(locked LockedWindowScope, act domain.Action) erro
 	}
 	if act.Kind == domain.ActionOpenURL {
 		return fmt.Errorf("%w: open_url is blocked while single-window lock is active", ErrWindowLockActionOutsideScope)
+	}
+	if act.Kind == domain.ActionRecord {
+		return fmt.Errorf("%w: record is blocked while single-window lock is active", ErrWindowLockActionOutsideScope)
+	}
+	if act.Kind == domain.ActionCopyRegion {
+		return fmt.Errorf("%w: copy_region is blocked while single-window lock is active", ErrWindowLockActionOutsideScope)
+	}
+	if act.Kind == domain.ActionScroll && !act.CoordinateLess && (act.TargetPoint.X != 0 || act.TargetPoint.Y != 0) &&
+		locked.Bounds.Valid() && !locked.Bounds.Contains(act.TargetPoint) {
+		return fmt.Errorf("%w: scroll target outside locked window bounds", ErrWindowLockActionOutsideScope)
 	}
 	if tid := strings.TrimSpace(act.TargetWindowID); tid != "" && tid != locked.WindowID {
 		return fmt.Errorf("%w: target window %q does not match locked window %q", ErrWindowLockActionOutsideScope, tid, locked.WindowID)
@@ -2849,6 +2868,16 @@ func (b *SafetyBroker) ApplyVoiceIntent(caller ipc.VerifiedPrincipal, intent ipc
 		return count > 0, nil
 	}
 	now := b.nowFn()
+	if intent.TimestampUnixMs > 0 {
+		nowMs := now.UTC().UnixMilli()
+		ttlMs := int64(b.approvalTTL / time.Millisecond)
+		if ttlMs <= 0 {
+			ttlMs = int64(defaultApprovalTTL / time.Millisecond)
+		}
+		if intent.TimestampUnixMs > nowMs+500 || nowMs-intent.TimestampUnixMs > ttlMs {
+			return false, errors.New("broker: voice approval intent timestamp out of bounds")
+		}
+	}
 	b.mu.Lock()
 	var active *pendingChallenge
 	for _, ch := range b.challenges {
@@ -3011,6 +3040,7 @@ func (b *SafetyBroker) mintChallengeWithVerdict(
 	}
 
 	cropPNG := buildApprovalCropPreviewPNG(target.BeforeFrame, obsJPEG, ch.proposal.Action, layout, b.physicalCoords)
+	targetRect := approvalPromptTargetRect(ch.proposal.Action, targetX, targetY, hasTarget, layout, b.physicalCoords)
 	timeoutMs := int(b.approvalTTL / time.Millisecond)
 	if timeoutMs <= 0 {
 		timeoutMs = int(defaultApprovalTTL / time.Millisecond)
@@ -3033,6 +3063,7 @@ func (b *SafetyBroker) mintChallengeWithVerdict(
 		TargetX:              targetX,
 		TargetY:              targetY,
 		HasTarget:            hasTarget,
+		TargetRect:           targetRect,
 		PolicyRevision:       ch.policyRevision,
 		EffectiveRisk:        ch.effectiveRisk,
 		NeedsHand:            ch.needsHand,
@@ -3044,6 +3075,8 @@ func (b *SafetyBroker) mintChallengeWithVerdict(
 		CurrentSafetyMode:    currentSafetyMode,
 		ExpiresAt:            expiresAt.UTC(),
 		VoiceAllowPermitted:  ch.voiceAllowPermitted,
+		EffectiveEffect:      verdict.EffectiveEffect,
+		FloorCategory:        verdict.FloorCategory,
 		QuestionHeading:      verdict.QuestionHeading,
 		CancelVerb:           verdict.CancelVerb,
 		TimeoutMs:            timeoutMs,
@@ -3661,6 +3694,33 @@ func approvalPromptTargetPoint(act domain.Action, layout domain.CompositionLayou
 		return pt.X, pt.Y, true
 	}
 	return 0, 0, false
+}
+
+func approvalPromptTargetRect(act domain.Action, targetX, targetY float64, hasTarget bool, layout domain.CompositionLayout, physicalCoords bool) *domain.Rect {
+	if act.Kind == domain.ActionCopyRegion && act.CopyRect != nil && act.CopyRect.Valid() {
+		r := *act.CopyRect
+		return &r
+	}
+	if act.Kind == domain.ActionDrag && hasTarget && act.EndPoint.Valid() {
+		ex, ey, ok := approvalPromptTargetPoint(domain.Action{Kind: domain.ActionMove, DisplayID: act.DisplayID, TargetPoint: act.EndPoint}, layout, physicalCoords)
+		if ok {
+			x0 := min(targetX, ex)
+			y0 := min(targetY, ey)
+			w := math.Abs(ex-targetX) + 1
+			h := math.Abs(ey-targetY) + 1
+			r := domain.Rect{X: x0, Y: y0, Width: w, Height: h}
+			if r.Valid() {
+				return &r
+			}
+		}
+	}
+	if hasTarget && finiteFloat(targetX) && finiteFloat(targetY) {
+		r := domain.Rect{X: targetX - 24, Y: targetY - 24, Width: 48, Height: 48}
+		if r.Valid() {
+			return &r
+		}
+	}
+	return nil
 }
 
 func isRepeatClickGuardAction(kind domain.ActionKind) bool {

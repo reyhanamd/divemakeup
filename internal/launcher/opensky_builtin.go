@@ -10,11 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/web-casa/divemakeup/internal/buildflags"
+	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/control"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/ipc"
@@ -111,12 +113,43 @@ func validateStoredWorkflow(wf StoredWorkflow) error {
 	return nil
 }
 
+func platformScreenshotKeys(goos string) []string {
+	switch goos {
+	case "darwin":
+		return []string{"Cmd", "Shift", "3"}
+	case "windows":
+		return []string{"Win", "Shift", "S"}
+	default:
+		return []string{"Print"}
+	}
+}
+
+func hasUnresolvedTemplateBraces(tmpl string) bool {
+	spans := launcherWorkflowVarRe.FindAllStringIndex(tmpl, -1)
+	if len(spans) == 0 {
+		return strings.Contains(tmpl, "{{") || strings.Contains(tmpl, "}}")
+	}
+	pos := 0
+	for _, sp := range spans {
+		seg := tmpl[pos:sp[0]]
+		if strings.Contains(seg, "{{") || strings.Contains(seg, "}}") {
+			return true
+		}
+		pos = sp[1]
+	}
+	tail := tmpl[pos:]
+	return strings.Contains(tail, "{{") || strings.Contains(tail, "}}")
+}
+
 func renderWorkflowStepsLiteral(wf StoredWorkflow, vars map[string]string) ([]string, error) {
 	if err := validateStoredWorkflow(wf); err != nil {
 		return nil, err
 	}
 	out := make([]string, len(wf.Steps))
 	for i, step := range wf.Steps {
+		if hasUnresolvedTemplateBraces(step) {
+			return nil, fmt.Errorf("%w: unresolved placeholder in step[%d]", ErrWorkflowInvalid, i)
+		}
 		var renderErr error
 		rendered := launcherWorkflowVarRe.ReplaceAllStringFunc(step, func(match string) string {
 			sub := launcherWorkflowVarRe.FindStringSubmatch(match)
@@ -141,9 +174,6 @@ func renderWorkflowStepsLiteral(wf StoredWorkflow, vars map[string]string) ([]st
 		})
 		if renderErr != nil {
 			return nil, renderErr
-		}
-		if strings.Contains(rendered, "{{") || strings.Contains(rendered, "}}") {
-			return nil, fmt.Errorf("%w: unresolved placeholder in step[%d]", ErrWorkflowInvalid, i)
 		}
 		out[i] = rendered
 	}
@@ -364,7 +394,8 @@ func builtInStepFromParsed(cmd control.ParsedOpenskyCommand) (BuiltInStep, error
 			Summary:       fmt.Sprintf("Record screen for %ds", cmd.Amount),
 		}, nil
 	case "screenshot":
-		return BuiltInStep{Op: "screenshot", Kind: domain.ActionHotkey, Summary: "Take screenshot"}, nil
+		keys := platformScreenshotKeys(runtime.GOOS)
+		return BuiltInStep{Op: "screenshot", Kind: domain.ActionHotkey, Keys: keys, Summary: "Take screenshot"}, nil
 	default:
 		return BuiltInStep{}, fmt.Errorf("launcher: unsupported built-in op %q", cmd.Op)
 	}
@@ -389,22 +420,85 @@ func (o *Orchestrator) activeWorkflowLearnDraft(now time.Time) *workflowLearnDra
 	return o.workflowDraft
 }
 
+func (o *Orchestrator) recordWorkflowLearnStep(step string) {
+	step = strings.TrimSpace(step)
+	if step == "" {
+		return
+	}
+	now := time.Now()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.workflowDraft == nil {
+		return
+	}
+	if now.Sub(o.workflowDraft.UpdatedAt) > workflowLearnTTL {
+		o.workflowDraft = nil
+		return
+	}
+	if len(o.workflowDraft.Steps) >= control.MaxWorkflowSteps {
+		return
+	}
+	if o.workflowDraft.Steps == nil {
+		o.workflowDraft.Steps = []string{}
+	}
+	o.workflowDraft.Steps = append(o.workflowDraft.Steps, step)
+	o.workflowDraft.UpdatedAt = now
+}
+
+func (o *Orchestrator) isVoiceApprovalEnabledInConfig() bool {
+	if o.localSTT != nil && o.localSTT.StatusPayload().Running {
+		return true
+	}
+	if strings.TrimSpace(o.configPath) == "" {
+		// In unit tests without a config path or localSTT runtime, allow broker-level checks to proceed.
+		return o.localSTT == nil
+	}
+	cs, err := config.NewStore(o.configPath)
+	if err != nil {
+		return false
+	}
+	res, err := cs.Load()
+	if err != nil {
+		return false
+	}
+	return res.Config.Audio.MicEnabled || res.Config.Speech.STTEnabled
+}
+
 func (o *Orchestrator) handleOpenskyBuiltIn(ctx context.Context, _ ipc.VerifiedPrincipal, req ipc.UserIntentRequest) (ipc.UserIntentResponse, error) {
 	op := strings.ToLower(strings.TrimSpace(req.BuiltInOp))
 	origin := strings.ToLower(strings.TrimSpace(req.InputOrigin))
-	if origin == "" {
-		origin = "typing"
-	}
 	if origin != "typing" && origin != "voice" {
-		return ipc.UserIntentResponse{}, fmt.Errorf("launcher: invalid input_origin %q", origin)
+		return ipc.UserIntentResponse{}, fmt.Errorf("launcher: invalid or missing input_origin %q (must be typing or voice)", req.InputOrigin)
 	}
 	wfPath := o.workflowsFilePath()
 
 	switch op {
 	case "voice_approval":
+		if origin != "voice" {
+			return ipc.UserIntentResponse{}, errors.New("launcher: voice_approval requires voice input origin")
+		}
 		dec := strings.ToLower(strings.TrimSpace(req.BuiltInArg))
 		if dec != "allow" && dec != "deny" {
 			return ipc.UserIntentResponse{}, fmt.Errorf("launcher: invalid voice approval decision %q", dec)
+		}
+		if winLockOn, _, _ := o.brokerWindowLockStatus(ctx); winLockOn {
+			return ipc.UserIntentResponse{}, errors.New("launcher: voice_approval is disabled while One window only is active")
+		}
+		if !o.isVoiceApprovalEnabledInConfig() {
+			return ipc.UserIntentResponse{}, errors.New("launcher: voice mode / local STT is disabled")
+		}
+		nowMs := time.Now().UTC().UnixMilli()
+		tsMs := req.TimestampUnixMs
+		if tsMs > 0 {
+			if tsMs > nowMs+500 || nowMs-tsMs > 24000 {
+				return ipc.UserIntentResponse{}, errors.New("launcher: voice approval timestamp out of bounds")
+			}
+		} else {
+			tsMs = nowMs
+		}
+		utt := strings.TrimSpace(req.Utterance)
+		if utt == "" {
+			utt = strings.TrimSpace(req.Prompt)
 		}
 		o.mu.Lock()
 		bc := o.brokerClient
@@ -417,8 +511,8 @@ func (o *Orchestrator) handleOpenskyBuiltIn(ctx context.Context, _ ipc.VerifiedP
 		callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		err := bc.Call(callCtx, ipc.MsgApprovalVoiceIntent, ipc.ApprovalVoiceIntentPayload{
 			Decision:        dec,
-			Utterance:       req.Prompt,
-			TimestampUnixMs: time.Now().UTC().UnixMilli(),
+			Utterance:       utt,
+			TimestampUnixMs: tsMs,
 		}, nil)
 		cancel()
 		if err != nil {
@@ -556,13 +650,16 @@ func (o *Orchestrator) handleOpenskyBuiltIn(ctx context.Context, _ ipc.VerifiedP
 		if origin != "typing" {
 			return ipc.UserIntentResponse{}, ErrWorkflowOriginForbidden
 		}
+		if winLockOn, _, _ := o.brokerWindowLockStatus(ctx); winLockOn {
+			return ipc.UserIntentResponse{}, errors.New("launcher: workflow_learn is disabled while One window only is active")
+		}
 		name := strings.TrimSpace(req.BuiltInArg)
 		if !control.IsValidWorkflowName(name) {
 			return ipc.UserIntentResponse{}, fmt.Errorf("%w: invalid workflow name %q", ErrWorkflowInvalid, name)
 		}
 		now := time.Now()
 		o.mu.Lock()
-		o.workflowDraft = &workflowLearnDraft{Name: name, StartedAt: now, UpdatedAt: now}
+		o.workflowDraft = &workflowLearnDraft{Name: name, Steps: []string{}, StartedAt: now, UpdatedAt: now}
 		o.mu.Unlock()
 		return ipc.UserIntentResponse{Mode: o.currentMode(), Detail: fmt.Sprintf("Learning workflow %s (0/%d steps)", name, control.MaxWorkflowSteps)}, nil
 
@@ -571,7 +668,11 @@ func (o *Orchestrator) handleOpenskyBuiltIn(ctx context.Context, _ ipc.VerifiedP
 		if draft == nil {
 			return ipc.UserIntentResponse{}, errors.New("launcher: no active workflow draft")
 		}
-		stepsJSON, err := json.Marshal(draft.Steps)
+		steps := draft.Steps
+		if steps == nil {
+			steps = []string{}
+		}
+		stepsJSON, err := json.Marshal(steps)
 		if err != nil {
 			return ipc.UserIntentResponse{}, err
 		}
@@ -641,7 +742,11 @@ func (o *Orchestrator) handleOpenskyBuiltIn(ctx context.Context, _ ipc.VerifiedP
 			return ipc.UserIntentResponse{}, errors.New("launcher: open target is required")
 		}
 		step := BuiltInStep{Op: op, Kind: domain.ActionOpenApp, Text: target, Summary: fmt.Sprintf("Open %s", target)}
-		return o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, op+":"+target)
+		resp, err := o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, op+":"+target)
+		if err == nil {
+			o.recordWorkflowLearnStep("open " + target)
+		}
+		return resp, err
 
 	case "scroll":
 		dir := strings.ToLower(strings.TrimSpace(req.BuiltInArg))
@@ -671,10 +776,13 @@ func (o *Orchestrator) handleOpenskyBuiltIn(ctx context.Context, _ ipc.VerifiedP
 		}
 		step := BuiltInStep{Op: "scroll", Kind: domain.ActionScroll, DeltaY: dy, Text: dir, Summary: fmt.Sprintf("Scroll %s", dir)}
 		resp, err := o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, "scroll:"+dir)
-		if err == nil && (dir == "up" || dir == "down") {
-			o.mu.Lock()
-			o.lastScroll = &control.ScrollMemory{Direction: dir, At: time.Now()}
-			o.mu.Unlock()
+		if err == nil {
+			if dir == "up" || dir == "down" {
+				o.mu.Lock()
+				o.lastScroll = &control.ScrollMemory{Direction: dir, At: time.Now()}
+				o.mu.Unlock()
+			}
+			o.recordWorkflowLearnStep("scroll " + dir)
 		}
 		return resp, err
 
@@ -689,19 +797,36 @@ func (o *Orchestrator) handleOpenskyBuiltIn(ctx context.Context, _ ipc.VerifiedP
 			return ipc.UserIntentResponse{}, errors.New("launcher: press requires at least one key")
 		}
 		step := BuiltInStep{Op: "press", Kind: domain.ActionHotkey, Keys: keys, Summary: fmt.Sprintf("Press %s", strings.Join(keys, "+"))}
-		return o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, "press")
+		resp, err := o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, "press")
+		if err == nil {
+			o.recordWorkflowLearnStep("press " + strings.Join(keys, "+"))
+		}
+		return resp, err
 
 	case "type_literal":
 		step := BuiltInStep{Op: "type_literal", Kind: domain.ActionText, Text: req.BuiltInArg, Summary: "Type text"}
-		return o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, "type_literal")
+		resp, err := o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, "type_literal")
+		if err == nil && req.BuiltInArg != "" {
+			o.recordWorkflowLearnStep("type " + req.BuiltInArg)
+		}
+		return resp, err
 
 	case "label", "point_to":
 		step := BuiltInStep{Op: op, Kind: domain.ActionLabel, Text: req.BuiltInArg, Summary: req.BuiltInArg}
-		return o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, op)
+		resp, err := o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, op)
+		if err == nil && strings.TrimSpace(req.BuiltInArg) != "" {
+			o.recordWorkflowLearnStep(op + " " + strings.TrimSpace(req.BuiltInArg))
+		}
+		return resp, err
 
 	case "screenshot":
-		step := BuiltInStep{Op: "screenshot", Kind: domain.ActionHotkey, Summary: "Take screenshot"}
-		return o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, "screenshot")
+		keys := platformScreenshotKeys(runtime.GOOS)
+		step := BuiltInStep{Op: "screenshot", Kind: domain.ActionHotkey, Keys: keys, Summary: "Take screenshot"}
+		resp, err := o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, "screenshot")
+		if err == nil {
+			o.recordWorkflowLearnStep("take screenshot")
+		}
+		return resp, err
 
 	case "record":
 		sec := req.BuiltInAmount
@@ -724,8 +849,16 @@ func (o *Orchestrator) handleOpenskyBuiltIn(ctx context.Context, _ ipc.VerifiedP
 		} else if op == "right_click" {
 			kind = domain.ActionRightClick
 		}
-		step := BuiltInStep{Op: op, Kind: kind, Summary: op}
-		return o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, op)
+		step := BuiltInStep{Op: op, Kind: kind, Text: strings.TrimSpace(req.BuiltInArg), Summary: op}
+		resp, err := o.dispatchBuiltInSteps(ctx, []BuiltInStep{step}, op)
+		if err == nil {
+			if tgt := strings.TrimSpace(req.BuiltInArg); tgt != "" {
+				o.recordWorkflowLearnStep(op + " " + tgt)
+			} else {
+				o.recordWorkflowLearnStep(op)
+			}
+		}
+		return resp, err
 
 	default:
 		return ipc.UserIntentResponse{}, fmt.Errorf("launcher: unsupported opensky built-in op %q", op)

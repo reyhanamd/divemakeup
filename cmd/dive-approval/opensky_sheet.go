@@ -51,9 +51,9 @@ var (
 
 const (
 	approvalSheetWidth        = 352
-	approvalSheetBaseHeight   = 236
+	approvalSheetBaseHeight   = 196
 	approvalSheetCropHeight   = 104
-	approvalSheetCropExtraH   = 118
+	approvalSheetCropExtraH   = 106
 	approvalSheetBarTopOffset = 7
 	approvalCropMaxPNGBytes   = 256 * 1024
 )
@@ -186,31 +186,42 @@ func decodeCropPreviewBitmap(raw []byte) *ui.Bitmap {
 	return bm
 }
 
-func pairedCancelVerb(p ApprovalPrompt, c approvalCopy) string {
-	if v := strings.TrimSpace(p.CancelVerb); v != "" {
-		return EscapeApprovalText(v, 40)
+func inferApprovalCategory(p ApprovalPrompt) string {
+	switch p.EffectiveEffect {
+	case domain.EffectPay:
+		return "pay"
+	case domain.EffectDelete:
+		return "delete"
+	case domain.EffectRun:
+		return "run"
+	case domain.EffectSend:
+		return "send"
+	case domain.EffectRecord:
+		return "record"
+	case domain.EffectMove:
+		return "move"
+	case domain.EffectAgree:
+		return "agree"
+	}
+	switch strings.ToLower(strings.TrimSpace(p.FloorCategory)) {
+	case "pay", "payment":
+		return "pay"
+	case "delete":
+		return "delete"
+	case "run", "terminal", "terminal_run", "high_risk_app", "invalid_open_app", "invalid_open_url", "credential", "admin":
+		return "run"
+	case "send", "chat_send":
+		return "send"
+	case "record":
+		return "record"
+	case "move":
+		return "move"
+	case "agree":
+		return "agree"
 	}
 	if p.ActionKind == domain.ActionRecord {
-		return c.cancelRecord
+		return "record"
 	}
-	return c.cancelDefault
-}
-
-func questionHeadingText(p ApprovalPrompt, c approvalCopy) string {
-	if h := strings.TrimSpace(p.QuestionHeading); h != "" {
-		return EscapeApprovalText(h, 96)
-	}
-	if p.ActionKind == domain.ActionRecord {
-		return c.headingRecord
-	}
-	sum, _ := formatLocalizedActionSummary(p, c)
-	if line, _, ok := strings.Cut(sum, "\n"); ok {
-		return line
-	}
-	return sum
-}
-
-func voiceBlockedVerb(p ApprovalPrompt) string {
 	h := strings.ToLower(strings.TrimSpace(p.QuestionHeading + " " + p.CancelVerb))
 	switch {
 	case strings.Contains(h, "pay"):
@@ -221,8 +232,90 @@ func voiceBlockedVerb(p ApprovalPrompt) string {
 		return "run"
 	case strings.Contains(h, "send"):
 		return "send"
+	case strings.Contains(h, "record"):
+		return "record"
+	case strings.Contains(h, "move"):
+		return "move"
 	default:
-		return "approve"
+		return ""
+	}
+}
+
+func pairedCancelVerb(p ApprovalPrompt, c approvalCopy) string {
+	if c.lang == "en" {
+		if v := strings.TrimSpace(p.CancelVerb); v != "" {
+			return EscapeApprovalText(v, 40)
+		}
+	}
+	switch inferApprovalCategory(p) {
+	case "pay":
+		return c.cancelPay
+	case "delete":
+		return c.cancelDelete
+	case "run":
+		return c.cancelRun
+	case "send":
+		return c.cancelSend
+	case "record":
+		return c.cancelRecord
+	case "move":
+		return c.cancelMove
+	default:
+		return c.cancelDefault
+	}
+}
+
+func questionHeadingText(p ApprovalPrompt, c approvalCopy) string {
+	if c.lang == "en" {
+		if h := strings.TrimSpace(p.QuestionHeading); h != "" {
+			return EscapeApprovalText(h, 96)
+		}
+	}
+	switch inferApprovalCategory(p) {
+	case "pay":
+		return c.headingPay
+	case "delete":
+		return c.headingDelete
+	case "run":
+		return c.headingRun
+	case "send":
+		return c.headingSend
+	case "record":
+		return c.headingRecord
+	case "move":
+		return c.headingMove
+	case "agree":
+		return c.headingAllow
+	}
+	switch p.ActionKind {
+	case domain.ActionClick, domain.ActionDoubleClick, domain.ActionRightClick:
+		return c.headingClick
+	case domain.ActionText:
+		return c.headingType
+	case domain.ActionHotkey, domain.ActionPress:
+		return c.headingPress
+	case domain.ActionRecord:
+		return c.headingRecord
+	}
+	sum, _ := formatLocalizedActionSummary(p, c)
+	if line, _, ok := strings.Cut(sum, "\n"); ok {
+		return line
+	}
+	return sum
+}
+
+func voiceBlockedVerb(p ApprovalPrompt, c approvalCopy) string {
+	switch inferApprovalCategory(p) {
+	case "pay":
+		return c.voiceVerbPay
+	case "delete":
+		return c.voiceVerbDelete
+	case "run":
+		return c.voiceVerbRun
+	case "send":
+		return c.voiceVerbSend
+	default:
+		return c.voiceVerbApprove
 	}
 }
 
@@ -231,7 +324,7 @@ func voiceCaptionText(p ApprovalPrompt, c approvalCopy) string {
 		cv := pairedCancelVerb(p, c)
 		return strings.ReplaceAll(c.voiceAllowedFmt, "%s", cv)
 	}
-	verb := voiceBlockedVerb(p)
+	verb := voiceBlockedVerb(p, c)
 	return strings.ReplaceAll(c.voiceBlockedFmt, "%s", verb)
 }
 
@@ -289,24 +382,26 @@ func drawStopSquareIcon(p *ui.Painter, r ui.Rect) {
 }
 
 func drawMicOutlineIcon(p *ui.Painter, r ui.Rect) {
-	cx := r.X + r.W/2
-	capsule := &ui.Path{}
-	capsule.MoveTo(cx-2.4, r.Y+3.5)
-	capsule.LineTo(cx-2.4, r.Y+7.5)
-	capsule.QuadTo(cx-2.4, r.Y+10.0, cx, r.Y+10.0)
-	capsule.QuadTo(cx+2.4, r.Y+10.0, cx+2.4, r.Y+7.5)
-	capsule.LineTo(cx+2.4, r.Y+3.5)
-	capsule.QuadTo(cx+2.4, r.Y+1.2, cx, r.Y+1.2)
-	capsule.QuadTo(cx-2.4, r.Y+1.2, cx-2.4, r.Y+3.5)
-	capsule.Close()
-	p.StrokePath(capsule, 1.35, nbIce)
+	// Render crisp 13x13 outline mic using direct Border/Fill/Clip primitives (reliable on Metal).
+	micCol := s.RGBA(0x66, 0xd7, 0xff, 0.95)
+	const size = float32(13)
+	ox := r.X + (r.W-size)/2
+	oy := r.Y + (r.H-size)/2
 
-	arc := &ui.Path{}
-	arc.MoveTo(cx-4.3, r.Y+7.2)
-	arc.QuadTo(cx-4.3, r.Y+12.2, cx, r.Y+12.2)
-	arc.QuadTo(cx+4.3, r.Y+12.2, cx+4.3, r.Y+7.2)
-	p.StrokePath(arc, 1.25, nbIce)
-	p.Line(cx, r.Y+12.2, cx, r.Y+14.6, 1.25, nbIce)
+	// Capsule outline (5x7 pill).
+	capRect := ui.Rect{X: ox + 4.0, Y: oy + 0.5, W: 5.0, H: 7.2}
+	p.Border(capRect, micCol, 1.3, 2.5)
+
+	// U-shaped cradle arc: rounded box border clipped to its lower half.
+	cradleRect := ui.Rect{X: ox + 2.0, Y: oy + 2.2, W: 9.0, H: 7.4}
+	clipBottom := ui.Rect{X: ox + 1.0, Y: oy + 5.2, W: 11.0, H: 5.2}
+	p.Clip(clipBottom, 0, func() {
+		p.Border(cradleRect, micCol, 1.25, 4.5)
+	})
+
+	// Stem and base foot.
+	p.Fill(ui.Rect{X: ox + 5.85, Y: oy + 9.4, W: 1.3, H: 2.3}, micCol, 0)
+	p.Fill(ui.Rect{X: ox + 3.5, Y: oy + 11.3, W: 6.0, H: 1.25}, micCol, 0.6)
 }
 
 // isExplicitKeyboardApproveShortcut returns true for Cmd+Enter (macOS) or Ctrl+Enter (Win/Linux)

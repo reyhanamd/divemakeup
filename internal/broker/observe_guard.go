@@ -285,6 +285,11 @@ func (b *SafetyBroker) Observe(ctx context.Context, caller ipc.VerifiedPrincipal
 	}
 
 	resp.ActiveWindowTitle = sanitizeBadgeString(telemetry.RedactString(snap.ActiveWindow.Title), 256)
+	if b.uiElementsFn != nil && snap.ActiveWindow.PID > 0 {
+		if elems, eErr := b.uiElementsFn(ctx, snap.ActiveWindow.PID); eErr == nil && len(elems) > 0 {
+			resp.UIElements = elems
+		}
+	}
 	if req.IncludeImage && len(snap.EncodedJPEG) > 0 {
 		imgBytes := encodeBoundedObserveJPEG(snap.EncodedJPEG, req.MaxEdge)
 		if len(imgBytes) > 0 && len(imgBytes) <= maxObserveJPEGBytes {

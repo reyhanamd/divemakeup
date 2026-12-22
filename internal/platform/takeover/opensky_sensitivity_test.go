@@ -60,3 +60,52 @@ func TestOpenskyLinuxThreeTierMouseSensitivity(t *testing.T) {
 		t.Fatal("less must pause on fast drift >25px/s beyond 16px")
 	}
 }
+
+func TestOpenskyLinuxSensitivityWiredIntoProcessRawEvent(t *testing.T) {
+	now := time.Now()
+	w := newWithRunner(&fakeRunner{}, Options{
+		LinuxMouseSensitivity: "easily",
+		NowFn:                 func() time.Time { return now },
+	})
+	w.SetMouseMode(MouseModeCoexist)
+	w.linuxSensitivityEnabled = true
+
+	// Anchor at (100, 100)
+	if _, fired := w.processRawEvent(rawInputEvent{kind: rawPointerMove, hasPoint: true, point: domain.Point{X: 100, Y: 100}}); fired {
+		t.Fatal("initial Linux move establishes anchor without pausing")
+	}
+	// 6px before click is tolerated under "easily".
+	now = now.Add(50 * time.Millisecond)
+	if _, fired := w.processRawEvent(rawInputEvent{kind: rawPointerMove, hasPoint: true, point: domain.Point{X: 106, Y: 100}}); fired {
+		t.Fatal("easily must tolerate 6px before click in processRawEvent")
+	}
+	// 7px exceeds "easily" before-click threshold and triggers takeover!
+	now = now.Add(50 * time.Millisecond)
+	if sig, fired := w.processRawEvent(rawInputEvent{kind: rawPointerMove, hasPoint: true, point: domain.Point{X: 107, Y: 100}}); !fired || sig.Reason != domain.RevokeHumanTakeover {
+		t.Fatalf("easily must pause on 7px move in processRawEvent, got fired=%v sig=%+v", fired, sig)
+	}
+
+	// Normal allows 10px, pauses at 11px.
+	w.SetLinuxMouseSensitivity("normal")
+	_, _ = w.processRawEvent(rawInputEvent{kind: rawPointerMove, hasPoint: true, point: domain.Point{X: 200, Y: 200}})
+	now = now.Add(50 * time.Millisecond)
+	if _, fired := w.processRawEvent(rawInputEvent{kind: rawPointerMove, hasPoint: true, point: domain.Point{X: 210, Y: 200}}); fired {
+		t.Fatal("normal must tolerate 10px move in processRawEvent")
+	}
+	now = now.Add(50 * time.Millisecond)
+	if _, fired := w.processRawEvent(rawInputEvent{kind: rawPointerMove, hasPoint: true, point: domain.Point{X: 211, Y: 200}}); !fired {
+		t.Fatal("normal must pause on 11px move in processRawEvent")
+	}
+
+	// Less allows slow drift <=64px at <=25px/s.
+	w.SetLinuxMouseSensitivity("less")
+	_, _ = w.processRawEvent(rawInputEvent{kind: rawPointerMove, hasPoint: true, point: domain.Point{X: 300, Y: 300}})
+	now = now.Add(2500 * time.Millisecond)
+	if _, fired := w.processRawEvent(rawInputEvent{kind: rawPointerMove, hasPoint: true, point: domain.Point{X: 350, Y: 300}}); fired {
+		t.Fatal("less must tolerate 50px over 2.5s slow drift in processRawEvent")
+	}
+	now = now.Add(100 * time.Millisecond)
+	if _, fired := w.processRawEvent(rawInputEvent{kind: rawPointerMove, hasPoint: true, point: domain.Point{X: 370, Y: 300}}); !fired {
+		t.Fatal("less must pause when exceeding 64px in processRawEvent")
+	}
+}

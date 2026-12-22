@@ -29,6 +29,61 @@ type openskyBuiltInStep struct {
 	ForceApproval bool              `json:"force_approval,omitempty"`
 	State         string            `json:"state,omitempty"`
 	WaitMs        int               `json:"wait_ms,omitempty"`
+	Slow          bool              `json:"slow,omitempty"`
+}
+
+func uiElementMatchesState(el ipc.ObservedUIElement, state string) bool {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "":
+		return true
+	case "selected":
+		return el.Selected
+	case "unselected":
+		return !el.Selected
+	case "checked":
+		return el.Checked
+	case "unchecked":
+		return !el.Checked
+	case "expanded":
+		return el.Expanded
+	case "collapsed":
+		return !el.Expanded
+	default:
+		return false
+	}
+}
+
+func matchUniqueUIElement(elems []ipc.ObservedUIElement, target, state string) (ipc.ObservedUIElement, error) {
+	want := strings.ToLower(strings.TrimSpace(target))
+	if want == "" {
+		return ipc.ObservedUIElement{}, errors.New("empty UI target label")
+	}
+	var exact, partial []ipc.ObservedUIElement
+	for _, el := range elems {
+		name := strings.ToLower(strings.TrimSpace(el.Name))
+		if name == "" {
+			continue
+		}
+		if name == want {
+			exact = append(exact, el)
+		} else if strings.Contains(name, want) {
+			partial = append(partial, el)
+		}
+	}
+	candidates := exact
+	if len(candidates) == 0 {
+		candidates = partial
+	}
+	if len(candidates) == 0 {
+		return ipc.ObservedUIElement{}, fmt.Errorf("no UI control matching %q found", target)
+	}
+	if len(candidates) > 1 {
+		return ipc.ObservedUIElement{}, fmt.Errorf("ambiguous UI control %q: %d matches found", target, len(candidates))
+	}
+	if !uiElementMatchesState(candidates[0], state) {
+		return ipc.ObservedUIElement{}, fmt.Errorf("UI control %q did not satisfy state %q", target, state)
+	}
+	return candidates[0], nil
 }
 
 func runOpenskyBuiltInMode(ctx context.Context, r io.Reader, logger *slog.Logger) int {
@@ -80,6 +135,10 @@ func runOpenskyBuiltInMode(ctx context.Context, r io.Reader, logger *slog.Logger
 		logger.Error("opensky builtin: lease acquire failed", "err", err)
 		return 1
 	}
+	if !leaseResp.Acquired {
+		logger.Error("opensky builtin: write lease not acquired")
+		return 1
+	}
 	defer func() {
 		relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = client.Call(relCtx, ipc.MsgLeaseRelease, ipc.LeaseRequest{SessionID: leaseResp.SessionID}, nil)
@@ -112,6 +171,51 @@ func executeBuiltInStepsOverIPC(ctx context.Context, client *ipc.Client, session
 			}
 			continue
 		}
+		if st.Op == "wait_for" {
+			timeout := time.Duration(st.WaitMs) * time.Millisecond
+			if timeout <= 0 || timeout > 15*time.Second {
+				timeout = 4 * time.Second
+			}
+			deadline := time.Now().Add(timeout)
+			var lastErr error
+			matched := false
+			for {
+				var obs ipc.BrokerObserveResponse
+				if err := client.Call(ctx, ipc.MsgBrokerObserve, ipc.BrokerObserveRequest{IncludeImage: false}, &obs); err != nil {
+					return fmt.Errorf("opensky builtin wait_for observe step[%d]: %w", idx, err)
+				}
+				if _, err := matchUniqueUIElement(obs.UIElements, st.Text, st.State); err == nil {
+					matched = true
+					break
+				} else {
+					lastErr = err
+				}
+				if time.Now().After(deadline) {
+					break
+				}
+				timer := time.NewTimer(250 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+				}
+			}
+			if !matched {
+				return fmt.Errorf("opensky builtin wait_for step[%d] timed out: %w", idx, lastErr)
+			}
+			continue
+		}
+		if st.Op == "expect" {
+			var obs ipc.BrokerObserveResponse
+			if err := client.Call(ctx, ipc.MsgBrokerObserve, ipc.BrokerObserveRequest{IncludeImage: false}, &obs); err != nil {
+				return fmt.Errorf("opensky builtin expect observe step[%d]: %w", idx, err)
+			}
+			if _, err := matchUniqueUIElement(obs.UIElements, st.Text, st.State); err != nil {
+				return fmt.Errorf("opensky builtin expect step[%d] failed: %w", idx, err)
+			}
+			continue
+		}
 		if st.Kind == "" {
 			return fmt.Errorf("opensky builtin step[%d] (%s): missing action kind", idx, st.Op)
 		}
@@ -119,18 +223,46 @@ func executeBuiltInStepsOverIPC(ctx context.Context, client *ipc.Client, session
 		if err := client.Call(ctx, ipc.MsgBrokerObserve, ipc.BrokerObserveRequest{IncludeImage: false}, &obs); err != nil {
 			return fmt.Errorf("opensky builtin observe step[%d]: %w", idx, err)
 		}
-		eff, _ := domain.NormalizeActionEffect(st.Effect)
+		targetPt := st.TargetPoint
+		targetWinID := ""
+		needsNamedLookup := (st.Op == "click_target" || st.Op == "point_to" ||
+			st.Kind == domain.ActionClick || st.Kind == domain.ActionDoubleClick || st.Kind == domain.ActionRightClick) &&
+			targetPt.X == 0 && targetPt.Y == 0 && strings.TrimSpace(st.Text) != ""
+		if needsNamedLookup {
+			el, mErr := matchUniqueUIElement(obs.UIElements, st.Text, st.State)
+			if mErr != nil {
+				return fmt.Errorf("opensky builtin step[%d] (%s): %w", idx, st.Op, mErr)
+			}
+			if !el.Bounds.Valid() {
+				return fmt.Errorf("opensky builtin step[%d] (%s): matched UI control %q has invalid bounds", idx, st.Op, st.Text)
+			}
+			targetPt = domain.Point{
+				X: el.Bounds.X + el.Bounds.Width/2,
+				Y: el.Bounds.Y + el.Bounds.Height/2,
+			}
+			targetWinID = obs.ActiveWindowID
+		}
+		eff, effOK := domain.NormalizeActionEffect(st.Effect)
+		if strings.TrimSpace(st.Effect) != "" && !effOK {
+			return fmt.Errorf("opensky builtin step[%d] (%s): invalid action effect %q", idx, st.Op, st.Effect)
+		}
+		speed := domain.SpeedBalanced
+		if st.Slow {
+			speed = domain.SpeedDeliberate
+		}
 		act := domain.Action{
 			Kind:           st.Kind,
 			Text:           st.Text,
 			Keys:           st.Keys,
-			TargetPoint:    st.TargetPoint,
+			TargetPoint:    targetPt,
+			TargetWindowID: targetWinID,
 			DeltaY:         st.DeltaY,
 			RecordSeconds:  st.RecordSeconds,
 			Summary:        st.Summary,
 			Effect:         eff,
+			Speed:          speed,
 			ForceApproval:  st.ForceApproval,
-			CoordinateLess: st.Kind == domain.ActionScroll && st.TargetPoint.X == 0 && st.TargetPoint.Y == 0,
+			CoordinateLess: st.Kind == domain.ActionScroll && targetPt.X == 0 && targetPt.Y == 0,
 		}
 		if act.Kind == domain.ActionLabel {
 			act.MarkKind = "label"

@@ -18,6 +18,43 @@ const (
 	approvalCropMaxPNGBytes  = 256 * 1024 // <= 256 KiB hard ceiling on IPC approval previews
 )
 
+func mapCropPointToFramePixel(pt domain.Point, displayID string, layout domain.CompositionLayout, fb image.Rectangle, physicalSpace bool) (domain.Point, bool) {
+	if !pt.Valid() || fb.Empty() {
+		return domain.Point{}, false
+	}
+	if len(layout.Tiles) > 0 {
+		if mapped, ok := mapDesktopPointToFramePixel(domain.ActionProposal{Action: domain.Action{TargetPoint: pt, DisplayID: displayID}}, layout, fb, physicalSpace); ok {
+			return mapped, true
+		}
+		// Fallback using display origin and frameWidth/displayBounds.Width ratio (e.g. Retina 2x captures).
+		for _, tile := range layout.Tiles {
+			if displayID != "" && tile.DisplayID != displayID {
+				continue
+			}
+			db := tile.LogicalBounds
+			if physicalSpace && tile.PhysicalBounds.Valid() {
+				db = tile.PhysicalBounds
+			}
+			if !db.Valid() || db.Width <= 0 || db.Height <= 0 {
+				continue
+			}
+			if pt.X >= db.X && pt.X < db.X+db.Width && pt.Y >= db.Y && pt.Y < db.Y+db.Height {
+				sx := float64(fb.Dx()) / db.Width
+				sy := float64(fb.Dy()) / db.Height
+				mapped := domain.Point{
+					X: float64(fb.Min.X) + (pt.X-db.X)*sx,
+					Y: float64(fb.Min.Y) + (pt.Y-db.Y)*sy,
+				}
+				if mapped.Valid() {
+					return mapped, true
+				}
+			}
+		}
+		return domain.Point{}, false
+	}
+	return pt, true
+}
+
 // buildApprovalCropPreviewPNG extracts a bounded <=104px-high target screenshot preview PNG
 // around act.TargetPoint (or act.CopyRect) from the verified observation frame.
 // Returns nil silently if no image is available, coordinates are invalid, or encoded PNG > 256 KiB.
@@ -53,21 +90,19 @@ func buildApprovalCropPreviewPNG(
 	var centerX, centerY int
 	haveCenter := false
 	if act.Kind == domain.ActionCopyRegion && act.CopyRect != nil && act.CopyRect.Valid() {
-		cx := act.CopyRect.X + act.CopyRect.Width/2
-		cy := act.CopyRect.Y + act.CopyRect.Height/2
-		centerX = int(math.Round(cx))
-		centerY = int(math.Round(cy))
-		haveCenter = true
+		centerPt := domain.Point{
+			X: act.CopyRect.X + act.CopyRect.Width/2,
+			Y: act.CopyRect.Y + act.CopyRect.Height/2,
+		}
+		if mapped, ok := mapCropPointToFramePixel(centerPt, act.DisplayID, layout, fb, physicalSpace); ok {
+			centerX = int(math.Round(mapped.X))
+			centerY = int(math.Round(mapped.Y))
+			haveCenter = true
+		}
 	} else if act.TargetPoint.Valid() {
-		if len(layout.Tiles) > 0 {
-			if mapped, ok := mapDesktopPointToFramePixel(domain.ActionProposal{Action: act}, layout, fb, physicalSpace); ok {
-				centerX = int(math.Round(mapped.X))
-				centerY = int(math.Round(mapped.Y))
-				haveCenter = true
-			}
-		} else {
-			centerX = int(math.Round(act.TargetPoint.X))
-			centerY = int(math.Round(act.TargetPoint.Y))
+		if mapped, ok := mapCropPointToFramePixel(act.TargetPoint, act.DisplayID, layout, fb, physicalSpace); ok {
+			centerX = int(math.Round(mapped.X))
+			centerY = int(math.Round(mapped.Y))
 			haveCenter = true
 		}
 	}

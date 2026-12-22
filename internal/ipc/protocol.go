@@ -124,6 +124,9 @@ type ApprovalChallengePayload struct {
 	CurrentSafetyMode    string               `json:"current_safety_mode,omitempty"`
 	ExpiresAtUnix        int64                `json:"expires_at_unix_ms"`
 	VoiceAllowPermitted  bool                 `json:"voice_allow_permitted,omitempty"`
+	EffectiveEffect      domain.ActionEffect  `json:"effective_effect,omitempty"`
+	FloorCategory        string               `json:"floor_category,omitempty"`
+	TargetRect           *domain.Rect         `json:"target_rect,omitempty"`
 	QuestionHeading      string               `json:"question_heading,omitempty"`
 	CancelVerb           string               `json:"cancel_verb,omitempty"`
 	TimeoutMs            int                  `json:"timeout_ms,omitempty"`
@@ -364,19 +367,34 @@ type BrokerObserveRequest struct {
 	MaxEdge      int  `json:"max_edge,omitempty"`
 }
 
-// BrokerObserveResponse returns sanitized window metadata and an optional privacy-filtered JPEG snapshot.
+// ObservedUIElement is a sanitized read-only accessibility/UIA control exposed on BrokerObserveResponse.
+type ObservedUIElement struct {
+	ID          string      `json:"id,omitempty"`
+	Role        string      `json:"role,omitempty"`
+	Name        string      `json:"name,omitempty"`
+	ParentTitle string      `json:"parent_title,omitempty"`
+	Bounds      domain.Rect `json:"bounds"`
+	Enabled     bool        `json:"enabled"`
+	Focused     bool        `json:"focused"`
+	Selected    bool        `json:"selected,omitempty"`
+	Checked     bool        `json:"checked,omitempty"`
+	Expanded    bool        `json:"expanded,omitempty"`
+}
+
+// BrokerObserveResponse returns sanitized window metadata, optional UI elements, and an optional privacy-filtered JPEG snapshot.
 type BrokerObserveResponse struct {
-	ObservationID     string `json:"observation_id"`
-	SessionID         string `json:"session_id"`
-	Epoch             uint64 `json:"epoch"`
-	DisplayRevision   uint64 `json:"display_revision"`
-	TargetRevision    uint64 `json:"target_revision"`
-	ActiveWindowID    string `json:"active_window_id,omitempty"`
-	ActiveWindowApp   string `json:"active_window_app,omitempty"`
-	ActiveWindowTitle string `json:"active_window_title,omitempty"`
-	Redacted          bool   `json:"redacted,omitempty"`
-	RedactionReason   string `json:"redaction_reason,omitempty"`
-	JPEGBase64        string `json:"jpeg_base64,omitempty"`
+	ObservationID     string              `json:"observation_id"`
+	SessionID         string              `json:"session_id"`
+	Epoch             uint64              `json:"epoch"`
+	DisplayRevision   uint64              `json:"display_revision"`
+	TargetRevision    uint64              `json:"target_revision"`
+	ActiveWindowID    string              `json:"active_window_id,omitempty"`
+	ActiveWindowApp   string              `json:"active_window_app,omitempty"`
+	ActiveWindowTitle string              `json:"active_window_title,omitempty"`
+	Redacted          bool                `json:"redacted,omitempty"`
+	RedactionReason   string              `json:"redaction_reason,omitempty"`
+	JPEGBase64        string              `json:"jpeg_base64,omitempty"`
+	UIElements        []ObservedUIElement `json:"ui_elements,omitempty"`
 }
 
 // SetApprovalTierRequest updates SafetyBroker's active approval tier (RoleLauncher-only).
@@ -530,6 +548,8 @@ type UserIntentRequest struct {
 	BuiltInSteps        []string          `json:"built_in_steps,omitempty"`
 	BuiltInVars         map[string]string `json:"built_in_vars,omitempty"`
 	BuiltInAmount       int               `json:"built_in_amount,omitempty"`
+	Utterance           string            `json:"utterance,omitempty"`
+	TimestampUnixMs     int64             `json:"timestamp_unix_ms,omitempty"`
 	NumberTarget        *NumberClickSpec  `json:"number_target,omitempty"`
 }
 

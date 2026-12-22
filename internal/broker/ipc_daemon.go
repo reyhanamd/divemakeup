@@ -161,6 +161,9 @@ func NewDaemon(cfg DaemonConfig) (*Daemon, error) {
 			CurrentSafetyMode:    prompt.CurrentSafetyMode,
 			ExpiresAtUnix:        prompt.ExpiresAt.UTC().UnixMilli(),
 			VoiceAllowPermitted:  prompt.VoiceAllowPermitted,
+			EffectiveEffect:      prompt.EffectiveEffect,
+			FloorCategory:        prompt.FloorCategory,
+			TargetRect:           prompt.TargetRect,
 			QuestionHeading:      prompt.QuestionHeading,
 			CancelVerb:           prompt.CancelVerb,
 			TimeoutMs:            prompt.TimeoutMs,
@@ -854,20 +857,22 @@ func (d *Daemon) handleIPC(ctx context.Context, vp ipc.VerifiedPrincipal, msgTyp
 			return nil, errors.New("broker: approval voice intent decision must be allow or deny")
 		}
 		req.Decision = dec
+		nowMs := time.Now().UTC().UnixMilli()
 		if req.TimestampUnixMs <= 0 {
-			req.TimestampUnixMs = time.Now().UTC().UnixMilli()
+			req.TimestampUnixMs = nowMs
+		} else if req.TimestampUnixMs > nowMs+500 || nowMs-req.TimestampUnixMs > int64(defaultApprovalTTL/time.Millisecond) {
+			return nil, errors.New("broker: approval voice intent timestamp out of bounds")
 		}
 		handled, err := d.broker.ApplyVoiceIntent(vp, req)
 		if err != nil {
 			return nil, err
 		}
-		if dec == "allow" {
-			if d.server != nil {
-				_ = d.server.PushApprovalVoiceIntent(req)
-			}
-			if d.onVoiceIntent != nil {
-				d.onVoiceIntent(req)
-			}
+		// Push BOTH "allow" and "deny" to cmd/dive-approval so voice cancellation closes the sheet immediately.
+		if d.server != nil {
+			_ = d.server.PushApprovalVoiceIntent(req)
+		}
+		if d.onVoiceIntent != nil {
+			d.onVoiceIntent(req)
 		}
 		return map[string]any{"ok": true, "handled": handled, "decision": dec}, nil
 

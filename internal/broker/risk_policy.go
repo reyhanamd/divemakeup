@@ -71,7 +71,7 @@ func effectForFloorCategory(cat string, act domain.Action) domain.ActionEffect {
 		base = domain.EscalateEffect(base, domain.EffectPay)
 	case "delete":
 		base = domain.EscalateEffect(base, domain.EffectDelete)
-	case "run", "terminal_run", "high_risk_app", "invalid_open_app", "invalid_open_url", "credential", "admin":
+	case "run", "terminal", "terminal_run", "high_risk_app", "invalid_open_app", "invalid_open_url", "credential", "admin":
 		base = domain.EscalateEffect(base, domain.EffectRun)
 	case "send", "chat_send":
 		base = domain.EscalateEffect(base, domain.EffectSend)
@@ -132,6 +132,7 @@ func finalizeFloorVerdict(v ActionFloorVerdict, act domain.Action) ActionFloorVe
 		v.FloorCategory == "admin" ||
 		v.FloorCategory == "high_risk_irreversible" ||
 		v.FloorCategory == "high_risk_app" ||
+		v.FloorCategory == "terminal" ||
 		v.FloorCategory == "terminal_run" ||
 		v.FloorCategory == "invalid_open_app" ||
 		v.FloorCategory == "invalid_open_url"
@@ -404,48 +405,42 @@ func isAppQuitAction(act domain.Action) bool {
 // ClassifyActionFloor applies deterministic, non-bypassable floor checks across 8 languages,
 // foreground application context (terminal Enter/Paste=run, chat Enter=send), window-close/quit
 // hard floor (S29), unnamed clicks, password/sensitive targets, and session WebTaint.
+// ForceApproval (ASK-11 / NUM-3 / FLOW-3) is merged monotonically AFTER all risk/floor checks
+// so it can never bypass pay/delete/run/sensitive-window NeedsHand or VoiceAllowPermitted=false.
 func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier ApprovalTier, webTainted bool) ActionFloorVerdict {
-	v := ActionFloorVerdict{EffectiveRisk: act.BaseRisk}
 	if tier != ApprovalTierStandard && tier != ApprovalTierStrict && tier != ApprovalTierRelaxedSafe && tier != ApprovalTierFullAuto {
 		tier = ApprovalTierStandard
 	}
 	if len(act.Keys) > 0 {
 		act.Keys = domain.CanonicalizeActionKeys(act.Keys, runtime.GOOS)
 	}
-
-	// -1. Forced human approval (ASK-11 / NUM-3 / FLOW-3): evaluated BEFORE ApprovalTierFullAuto ("Never")!
-	// Numbers clicks and workflow click/type/press steps ALWAYS require human approval even in Never.
+	v := classifyActionFloorCore(act, win, tier, webTainted)
+	if v.EffectiveEffect == "" {
+		v.EffectiveEffect = effectForFloorCategory(v.FloorCategory, act)
+	}
 	if act.ForceApproval {
-		v.HardFloor = true
 		v.RequireApproval = true
+		v.HardFloor = true
 		if v.EffectiveRisk < domain.RiskL2Interactive {
 			v.EffectiveRisk = domain.RiskL2Interactive
 		}
-		eff := effectForFloorCategory("", act)
-		if !eff.VoiceAllowPermitted() {
-			v.NeedsHand = true
-			v.FloorCategory = string(eff)
-		} else if act.Kind == domain.ActionClick || act.Kind == domain.ActionDoubleClick || act.Kind == domain.ActionRightClick {
-			if strings.TrimSpace(act.Summary) == "" {
-				v.NeedsHand = true
-				v.FloorCategory = "unnamed_click"
-			} else if eff == domain.EffectNothing {
-				v.VoiceAllowPermitted = true
-				v.FloorCategory = "forced_approval"
-			} else {
-				v.VoiceAllowPermitted = true
-				v.FloorCategory = string(eff)
-			}
-		} else {
-			v.VoiceAllowPermitted = eff.VoiceAllowPermitted()
+		if v.FloorCategory == "" {
 			v.FloorCategory = "forced_approval"
 		}
-		v.Reason = "forced_human_approval"
+		if v.Reason == "" || v.Reason == "standard_tier" || v.Reason == "relaxed_safe_verified_low_risk" || v.Reason == "strict_tier_all_actions" {
+			v.Reason = "forced_human_approval"
+		}
 		return finalizeFloorVerdict(v, act)
 	}
+	return v
+}
+
+func classifyActionFloorCore(act domain.Action, win domain.WindowIdentity, tier ApprovalTier, webTainted bool) ActionFloorVerdict {
+	v := ActionFloorVerdict{EffectiveRisk: act.BaseRisk}
 
 	// 0. Full-auto unattended VM tier ("Never"): skip approval popups except malformed/disallowed
-	// open_app / open_url targets (fail-closed against javascript:/file:/path traversal) and ForceApproval above.
+	// open_app / open_url targets (fail-closed against javascript:/file:/path traversal) and
+	// ForceApproval actions (which MUST run through the full floor pipeline below!).
 	if tier == ApprovalTierFullAuto {
 		if act.Kind != domain.ActionOpenURL && strings.TrimSpace(act.App) != "" {
 			v.HardFloor = true
@@ -498,13 +493,15 @@ func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier Appr
 				}
 			}
 		}
-		return ActionFloorVerdict{
-			EffectiveRisk:   act.BaseRisk,
-			EffectiveEffect: effectForFloorCategory("", act),
-			RequireApproval: false,
-			HardFloor:       false,
-			NeedsHand:       false,
-			Reason:          "full_auto_unrestricted",
+		if !act.ForceApproval {
+			return ActionFloorVerdict{
+				EffectiveRisk:   act.BaseRisk,
+				EffectiveEffect: effectForFloorCategory("", act),
+				RequireApproval: false,
+				HardFloor:       false,
+				NeedsHand:       false,
+				Reason:          "full_auto_unrestricted",
+			}
 		}
 	}
 

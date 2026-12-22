@@ -155,11 +155,31 @@ type approvalCopy struct {
 	truncatedWarning     string
 	deliverApproveFailed string
 	deliverRejectFailed  string
+	lang                 string
 	waitingForYou        string
 	allowBtn             string
 	cancelDefault        string
 	cancelRecord         string
+	cancelPay            string
+	cancelDelete         string
+	cancelRun            string
+	cancelSend           string
+	cancelMove           string
 	headingRecord        string
+	headingPay           string
+	headingDelete        string
+	headingRun           string
+	headingSend          string
+	headingMove          string
+	headingAllow         string
+	headingClick         string
+	headingType          string
+	headingPress         string
+	voiceVerbPay         string
+	voiceVerbDelete      string
+	voiceVerbRun         string
+	voiceVerbSend        string
+	voiceVerbApprove     string
 	voiceAllowedFmt      string
 	voiceBlockedFmt      string
 	stopA11y             string
@@ -210,11 +230,31 @@ var approvalCopyTable = map[string]approvalCopy{
 		truncatedWarning:     payloadTruncatedWarning,
 		deliverApproveFailed: "Failed to deliver approval decision. Please retry or reject.",
 		deliverRejectFailed:  "Failed to deliver rejection decision. Please retry.",
+		lang:                 "en",
 		waitingForYou:        "Waiting for you",
 		allowBtn:             "Allow",
 		cancelDefault:        "Cancel",
 		cancelRecord:         "Don't record",
+		cancelPay:            "Don't pay",
+		cancelDelete:         "Keep it",
+		cancelRun:            "Don't run",
+		cancelSend:           "Don't send",
+		cancelMove:           "Cancel",
 		headingRecord:        "Record your screen?",
+		headingPay:           "Pay this?",
+		headingDelete:        "Delete this?",
+		headingRun:           "Run command?",
+		headingSend:          "Send this?",
+		headingMove:          "Move this?",
+		headingAllow:         "Allow this?",
+		headingClick:         "Click this?",
+		headingType:          "Type this?",
+		headingPress:         "Press these keys?",
+		voiceVerbPay:         "pay",
+		voiceVerbDelete:      "delete",
+		voiceVerbRun:         "run",
+		voiceVerbSend:        "send",
+		voiceVerbApprove:     "approve",
 		voiceAllowedFmt:      `Say "Allow" or "%s"`,
 		voiceBlockedFmt:      "Click Allow to %s. Voice can't approve this.",
 		stopA11y:             "Cancel",
@@ -263,13 +303,33 @@ var approvalCopyTable = map[string]approvalCopy{
 		truncatedWarning:     "内容已截断；已安全拦截，禁止批准。",
 		deliverApproveFailed: "审批结果发送失败，请重试或拒绝此操作。",
 		deliverRejectFailed:  "拒绝结果发送失败，请重试。",
+		lang:                 "zh",
 		waitingForYou:        "等待你的确认",
 		allowBtn:             "允许",
 		cancelDefault:        "取消",
 		cancelRecord:         "不录制",
+		cancelPay:            "不支付",
+		cancelDelete:         "保留",
+		cancelRun:            "不运行",
+		cancelSend:           "不发送",
+		cancelMove:           "取消",
 		headingRecord:        "录制屏幕？",
+		headingPay:           "确认付款？",
+		headingDelete:        "确认删除？",
+		headingRun:           "运行命令？",
+		headingSend:          "确认发送？",
+		headingMove:          "移动此项？",
+		headingAllow:         "允许此操作？",
+		headingClick:         "点击此处？",
+		headingType:          "输入这段文本？",
+		headingPress:         "按下这些按键？",
+		voiceVerbPay:         "支付",
+		voiceVerbDelete:      "删除",
+		voiceVerbRun:         "运行",
+		voiceVerbSend:        "发送",
+		voiceVerbApprove:     "确认",
 		voiceAllowedFmt:      "说“允许”或“%s”",
-		voiceBlockedFmt:      "请点击“允许”以确认。语音不能批准此操作。",
+		voiceBlockedFmt:      "请点击“允许”以%s。语音不能批准此操作。",
 		stopA11y:             "取消",
 	},
 	"zh-TW": {
@@ -316,13 +376,33 @@ var approvalCopyTable = map[string]approvalCopy{
 		truncatedWarning:     "內容已截斷；已安全攔截，禁止核准。",
 		deliverApproveFailed: "核准結果傳送失敗，請重試或拒絕此操作。",
 		deliverRejectFailed:  "拒絕結果傳送失敗，請重試。",
+		lang:                 "zh-TW",
 		waitingForYou:        "等待你的確認",
 		allowBtn:             "允許",
 		cancelDefault:        "取消",
 		cancelRecord:         "不錄製",
+		cancelPay:            "不付款",
+		cancelDelete:         "保留",
+		cancelRun:            "不執行",
+		cancelSend:           "不傳送",
+		cancelMove:           "取消",
 		headingRecord:        "錄製螢幕？",
+		headingPay:           "確認付款？",
+		headingDelete:        "確認刪除？",
+		headingRun:           "執行命令？",
+		headingSend:          "確認傳送？",
+		headingMove:          "移動此項？",
+		headingAllow:         "允許此操作？",
+		headingClick:         "點擊此處？",
+		headingType:          "輸入這段文字？",
+		headingPress:         "按下這些按鍵？",
+		voiceVerbPay:         "付款",
+		voiceVerbDelete:      "刪除",
+		voiceVerbRun:         "執行",
+		voiceVerbSend:        "傳送",
+		voiceVerbApprove:     "核准",
 		voiceAllowedFmt:      "說「允許」或「%s」",
-		voiceBlockedFmt:      "請點擊「允許」以確認。語音不能核准此操作。",
+		voiceBlockedFmt:      "請點擊「允許」以%s。語音不能核准此操作。",
 		stopA11y:             "取消",
 	},
 	"ja": {
@@ -369,13 +449,33 @@ var approvalCopyTable = map[string]approvalCopy{
 		truncatedWarning:     "内容が切り詰められたため、承認は安全のためブロックされました。",
 		deliverApproveFailed: "承認結果の送信に失敗しました。再試行または拒否してください。",
 		deliverRejectFailed:  "拒否結果の送信に失敗しました。再試行してください。",
+		lang:                 "ja",
 		waitingForYou:        "確認をお待ちしています",
 		allowBtn:             "許可",
 		cancelDefault:        "キャンセル",
 		cancelRecord:         "録画しない",
+		cancelPay:            "支払わない",
+		cancelDelete:         "残す",
+		cancelRun:            "実行しない",
+		cancelSend:           "送信しない",
+		cancelMove:           "キャンセル",
 		headingRecord:        "画面を録画しますか？",
+		headingPay:           "支払いますか？",
+		headingDelete:        "削除しますか？",
+		headingRun:           "コマンドを実行しますか？",
+		headingSend:          "送信しますか？",
+		headingMove:          "移動しますか？",
+		headingAllow:         "許可しますか？",
+		headingClick:         "ここをクリックしますか？",
+		headingType:          "入力しますか？",
+		headingPress:         "キーを押しますか？",
+		voiceVerbPay:         "支払い",
+		voiceVerbDelete:      "削除",
+		voiceVerbRun:         "実行",
+		voiceVerbSend:        "送信",
+		voiceVerbApprove:     "承認",
 		voiceAllowedFmt:      "「許可」または「%s」と言ってください",
-		voiceBlockedFmt:      "許可をクリックして続行してください。音声では承認できません。",
+		voiceBlockedFmt:      "許可をクリックして%sしてください。音声では承認できません。",
 		stopA11y:             "キャンセル",
 	},
 	"de": {
@@ -422,13 +522,33 @@ var approvalCopyTable = map[string]approvalCopy{
 		truncatedWarning:     "Inhalt abgeschnitten; Freigabe sicherheitshalber blockiert.",
 		deliverApproveFailed: "Freigabe konnte nicht übermittelt werden. Bitte erneut versuchen oder ablehnen.",
 		deliverRejectFailed:  "Ablehnung konnte nicht übermittelt werden. Bitte erneut versuchen.",
+		lang:                 "de",
 		waitingForYou:        "Wartet auf dich",
 		allowBtn:             "Erlauben",
 		cancelDefault:        "Abbrechen",
 		cancelRecord:         "Nicht aufnehmen",
+		cancelPay:            "Nicht bezahlen",
+		cancelDelete:         "Behalten",
+		cancelRun:            "Nicht ausführen",
+		cancelSend:           "Nicht senden",
+		cancelMove:           "Abbrechen",
 		headingRecord:        "Bildschirm aufnehmen?",
+		headingPay:           "Dies bezahlen?",
+		headingDelete:        "Dies löschen?",
+		headingRun:           "Befehl ausführen?",
+		headingSend:          "Dies senden?",
+		headingMove:          "Dies verschieben?",
+		headingAllow:         "Dies erlauben?",
+		headingClick:         "Hier klicken?",
+		headingType:          "Dies eingeben?",
+		headingPress:         "Diese Tasten drücken?",
+		voiceVerbPay:         "zu bezahlen",
+		voiceVerbDelete:      "zu löschen",
+		voiceVerbRun:         "auszuführen",
+		voiceVerbSend:        "zu senden",
+		voiceVerbApprove:     "freizugeben",
 		voiceAllowedFmt:      "Sage „Erlauben“ oder „%s“",
-		voiceBlockedFmt:      "Klicke auf Erlauben. Sprache kann dies nicht freigeben.",
+		voiceBlockedFmt:      "Klicke auf Erlauben, um %s. Sprache kann dies nicht freigeben.",
 		stopA11y:             "Abbrechen",
 	},
 	"ko": {
@@ -475,13 +595,33 @@ var approvalCopyTable = map[string]approvalCopy{
 		truncatedWarning:     "내용이 잘렸습니다. 안전을 위해 승인이 차단되었습니다.",
 		deliverApproveFailed: "승인 결과를 전송하지 못했습니다. 다시 시도하거나 거부하세요.",
 		deliverRejectFailed:  "거부 결과를 전송하지 못했습니다. 다시 시도하세요.",
+		lang:                 "ko",
 		waitingForYou:        "확인을 기다리는 중",
 		allowBtn:             "허용",
 		cancelDefault:        "취소",
 		cancelRecord:         "녹화 안 함",
+		cancelPay:            "결제 안 함",
+		cancelDelete:         "유지",
+		cancelRun:            "실행 안 함",
+		cancelSend:           "보내지 않음",
+		cancelMove:           "취소",
 		headingRecord:        "화면을 녹화할까요?",
+		headingPay:           "결제할까요?",
+		headingDelete:        "삭제할까요?",
+		headingRun:           "명령을 실행할까요?",
+		headingSend:          "보낼까요?",
+		headingMove:          "이동할까요?",
+		headingAllow:         "허용할까요?",
+		headingClick:         "클릭할까요?",
+		headingType:          "입력할까요?",
+		headingPress:         "이 키를 누를까요?",
+		voiceVerbPay:         "결제",
+		voiceVerbDelete:      "삭제",
+		voiceVerbRun:         "실행",
+		voiceVerbSend:        "전송",
+		voiceVerbApprove:     "승인",
 		voiceAllowedFmt:      "“허용” 또는 “%s”라고 말하세요",
-		voiceBlockedFmt:      "허용을 클릭하세요. 음성으로 승인할 수 없습니다.",
+		voiceBlockedFmt:      "허용을 클릭하여 %s하세요. 음성으로 승인할 수 없습니다.",
 		stopA11y:             "취소",
 	},
 	"es": {
@@ -528,13 +668,33 @@ var approvalCopyTable = map[string]approvalCopy{
 		truncatedWarning:     "Contenido truncado; aprobación bloqueada por seguridad.",
 		deliverApproveFailed: "No se pudo enviar la aprobación. Reintenta o rechaza la acción.",
 		deliverRejectFailed:  "No se pudo enviar el rechazo. Inténtalo de nuevo.",
+		lang:                 "es",
 		waitingForYou:        "Esperando tu respuesta",
 		allowBtn:             "Permitir",
 		cancelDefault:        "Cancelar",
 		cancelRecord:         "No grabar",
+		cancelPay:            "No pagar",
+		cancelDelete:         "Conservar",
+		cancelRun:            "No ejecutar",
+		cancelSend:           "No enviar",
+		cancelMove:           "Cancelar",
 		headingRecord:        "¿Grabar la pantalla?",
+		headingPay:           "¿Pagar esto?",
+		headingDelete:        "¿Eliminar esto?",
+		headingRun:           "¿Ejecutar comando?",
+		headingSend:          "¿Enviar esto?",
+		headingMove:          "¿Mover esto?",
+		headingAllow:         "¿Permitir esto?",
+		headingClick:         "¿Hacer clic aquí?",
+		headingType:          "¿Escribir esto?",
+		headingPress:         "¿Pulsar estas teclas?",
+		voiceVerbPay:         "pagar",
+		voiceVerbDelete:      "eliminar",
+		voiceVerbRun:         "ejecutar",
+		voiceVerbSend:        "enviar",
+		voiceVerbApprove:     "aprobar",
 		voiceAllowedFmt:      "Di “Permitir” o “%s”",
-		voiceBlockedFmt:      "Haz clic en Permitir. La voz no puede aprobar esto.",
+		voiceBlockedFmt:      "Haz clic en Permitir para %s. La voz no puede aprobar esto.",
 		stopA11y:             "Cancelar",
 	},
 	"fr": {
@@ -581,13 +741,33 @@ var approvalCopyTable = map[string]approvalCopy{
 		truncatedWarning:     "Contenu tronqué ; approbation bloquée par sécurité.",
 		deliverApproveFailed: "Échec de l'envoi de l'approbation. Veuillez réessayer ou refuser.",
 		deliverRejectFailed:  "Échec de l'envoi du refus. Veuillez réessayer.",
+		lang:                 "fr",
 		waitingForYou:        "En attente de votre accord",
 		allowBtn:             "Autoriser",
 		cancelDefault:        "Annuler",
 		cancelRecord:         "Ne pas enregistrer",
+		cancelPay:            "Ne pas payer",
+		cancelDelete:         "Conserver",
+		cancelRun:            "Ne pas exécuter",
+		cancelSend:           "Ne pas envoyer",
+		cancelMove:           "Annuler",
 		headingRecord:        "Enregistrer l’écran ?",
+		headingPay:           "Payer ceci ?",
+		headingDelete:        "Supprimer ceci ?",
+		headingRun:           "Exécuter la commande ?",
+		headingSend:          "Envoyer ceci ?",
+		headingMove:          "Déplacer ceci ?",
+		headingAllow:         "Autoriser ceci ?",
+		headingClick:         "Cliquer ici ?",
+		headingType:          "Saisir ceci ?",
+		headingPress:         "Appuyer sur ces touches ?",
+		voiceVerbPay:         "payer",
+		voiceVerbDelete:      "supprimer",
+		voiceVerbRun:         "exécuter",
+		voiceVerbSend:        "envoyer",
+		voiceVerbApprove:     "approuver",
 		voiceAllowedFmt:      "Dites « Autoriser » ou « %s »",
-		voiceBlockedFmt:      "Cliquez sur Autoriser. La voix ne peut pas approuver ceci.",
+		voiceBlockedFmt:      "Cliquez sur Autoriser pour %s. La voix ne peut pas approuver ceci.",
 		stopA11y:             "Annuler",
 	},
 }
@@ -1023,6 +1203,9 @@ func approvalPromptFromChallenge(ch ipc.ApprovalChallengePayload, expiresAt time
 		ArmDelay:              defaultApprovalArmDelay,
 		ExpiresAt:             expiresAt,
 		VoiceAllowPermitted:   ch.VoiceAllowPermitted,
+		EffectiveEffect:       ch.EffectiveEffect,
+		FloorCategory:         ch.FloorCategory,
+		TargetRect:            ch.TargetRect,
 		QuestionHeading:       ch.QuestionHeading,
 		CancelVerb:            ch.CancelVerb,
 		TimeoutMs:             ch.TimeoutMs,
@@ -1066,6 +1249,8 @@ type ApprovalPrompt struct {
 	ArmDelay              time.Duration
 	ExpiresAt             time.Time
 	VoiceAllowPermitted   bool
+	EffectiveEffect       domain.ActionEffect
+	FloorCategory         string
 	QuestionHeading       string
 	CancelVerb            string
 	TimeoutMs             int
@@ -1136,6 +1321,7 @@ type ApprovalModel struct {
 	HeadingText          *ui.Signal[string]
 	CancelLabel          *ui.Signal[string]
 	VoiceHintText        *ui.Signal[string]
+	VoiceAllowed         *ui.Signal[bool]
 	HasCropPreview       *ui.Signal[bool]
 	cropBitmap           *ui.Bitmap
 	OnDecision           func(approved bool)
@@ -1238,6 +1424,7 @@ func NewApprovalModel(prompt ApprovalPrompt, nowFn func() time.Time) *ApprovalMo
 		HeadingText:         ui.NewSignal(questionHeadingText(prompt, c)),
 		CancelLabel:         ui.NewSignal(pairedCancelVerb(prompt, c)),
 		VoiceHintText:       ui.NewSignal(voiceCaptionText(prompt, c)),
+		VoiceAllowed:        ui.NewSignal(prompt.VoiceAllowPermitted),
 		HasCropPreview:      ui.NewSignal(cropBM != nil),
 		cropBitmap:          cropBM,
 		initialSafetyMode:   initialMode,
@@ -1288,6 +1475,9 @@ func (m *ApprovalModel) LoadPrompt(prompt ApprovalPrompt) {
 	}
 	if m.VoiceHintText != nil {
 		m.VoiceHintText.Set(voiceCaptionText(prompt, c))
+	}
+	if m.VoiceAllowed != nil {
+		m.VoiceAllowed.Set(prompt.VoiceAllowPermitted)
 	}
 	if m.HasCropPreview != nil {
 		m.HasCropPreview.Set(m.cropBitmap != nil)
@@ -2306,7 +2496,7 @@ func RenderApproval(m *ApprovalModel) {
 								}).Style(payloadStyle)
 							})
 							ui.Show(func() bool { return m.HasCropPreview != nil && m.HasCropPreview.Get() && m.cropBitmap != nil }, func() {
-								ui.Box().Style(s.Width(s.Fill), s.Height(approvalSheetCropHeight), s.Radius(cropRad), s.Background(nbCropBackdrop), s.NoShrink(true)).
+								cropBox := ui.Box().Style(s.Width(s.Fill), s.Height(approvalSheetCropHeight), s.Radius(cropRad), s.Background(nbCropBackdrop), s.NoShrink(true)).
 									Draw(func(p *ui.Painter, r ui.Rect) {
 										if m.cropBitmap == nil {
 											return
@@ -2316,6 +2506,7 @@ func RenderApproval(m *ApprovalModel) {
 										})
 										p.Border(r, nbLine, 1, cropRad)
 									})
+								ui.Watch(m.ChallengeSeq.Get, func(_, _ uint64) { cropBox.Repaint() })
 							})
 							ui.Show(func() bool { return m.ErrorText != nil && m.ErrorText.Get() != "" }, func() {
 								ui.Text(m.ErrorText).Style(errorStyle)
@@ -2382,8 +2573,8 @@ func RenderApproval(m *ApprovalModel) {
 
 				// Bottom voice caption (ASK-5/ASK-6).
 				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-					ui.Show(func() bool { return m.Prompt.VoiceAllowPermitted }, func() {
-						ui.Box().Style(s.Width(14), s.Height(16), s.NoShrink(true)).Draw(drawMicOutlineIcon)
+					ui.Show(func() bool { return m.VoiceAllowed != nil && m.VoiceAllowed.Get() }, func() {
+						ui.Box().Style(s.Width(13), s.Height(13), s.NoShrink(true)).Draw(drawMicOutlineIcon)
 					})
 					ui.Text(func() string {
 						if m.VoiceHintText != nil {
@@ -2890,8 +3081,7 @@ func runPersistentApprovalUI(client *ipc.Client, logger *slog.Logger) {
 				if chID, epoch, ok := coord.activeIdentity(); ok {
 					enqueueBounds(chID, epoch, preBounds)
 				}
-				w.Show()
-				w.Focus()
+				w.ShowInactive()
 				if shownBounds := windowOuterRect(w, pos); shownBounds != preBounds {
 					if chID, epoch, ok := coord.activeIdentity(); ok {
 						enqueueBounds(chID, epoch, shownBounds)
@@ -3046,8 +3236,7 @@ func runPersistentApprovalUI(client *ipc.Client, logger *slog.Logger) {
 						if !expiresAt.IsZero() && !time.Now().Before(expiresAt) {
 							return
 						}
-						w.Show()
-						w.Focus()
+						w.ShowInactive()
 						if shownBounds := windowOuterRect(w, lastSetPos); shownBounds != preBounds {
 							enqueueBounds(chCopy.ChallengeID, chCopy.Epoch, shownBounds)
 						}

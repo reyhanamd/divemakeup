@@ -12,7 +12,9 @@ import (
 	"io"
 	"math/big"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -22,13 +24,21 @@ import (
 
 	"github.com/web-casa/divemakeup/internal/control"
 	"github.com/web-casa/divemakeup/internal/domain"
+	"github.com/web-casa/divemakeup/internal/ipc"
 )
 
 const (
-	cliExitOK          = 0
-	cliExitFailed      = 1
-	cliExitUsage       = 2
-	cliExitInterrupted = 130
+	cliExitOK             = 0
+	cliExitFailed         = 1
+	cliExitUsage          = 2
+	cliExitDenied         = 3
+	cliExitInterrupted    = 130
+	defaultCLITTYTimeout  = 15 * time.Second
+)
+
+var (
+	errCLIApprovalTimeout = errors.New("cli: approval timed out after 15s (fail-closed)")
+	errCLIWindowChanged   = errors.New("cli: active window changed during approval (fail-closed)")
 )
 
 // cliEvent encodes one NDJSON line emitted when --json is enabled (CLI-6).
@@ -66,24 +76,194 @@ type cliProviderConfig struct {
 }
 
 type cliDeps struct {
-	getenv     func(string) string
-	stdin      io.Reader
-	stdout     io.Writer
-	stderr     io.Writer
-	openTTY    func() (io.ReadWriteCloser, error)
-	randDigit  func() (string, error)
-	runBuiltIn func(ctx context.Context, cmd control.ParsedOpenskyCommand, slow bool) error
+	getenv          func(string) string
+	stdin           io.Reader
+	stdout          io.Writer
+	stderr          io.Writer
+	openTTY         func() (io.ReadWriteCloser, error)
+	randDigit       func() (string, error)
+	ttyTimeout      time.Duration
+	observeWindowFn func() (string, error)
+	runBuiltIn      func(ctx context.Context, cmd control.ParsedOpenskyCommand, slow bool) error
 }
 
 func defaultCLIDeps() cliDeps {
 	return cliDeps{
-		getenv:    os.Getenv,
-		stdin:     os.Stdin,
-		stdout:    os.Stdout,
-		stderr:    os.Stderr,
-		openTTY:   openControllingTTY,
-		randDigit: generateFourDigitCode,
+		getenv:     os.Getenv,
+		stdin:      os.Stdin,
+		stdout:     os.Stdout,
+		stderr:     os.Stderr,
+		openTTY:    openControllingTTY,
+		randDigit:  generateFourDigitCode,
+		ttyTimeout: defaultCLITTYTimeout,
+		runBuiltIn: defaultRunBuiltIn,
 	}
+}
+
+type cliRuntimeDescriptor struct {
+	ControlSocket string `json:"control_socket"`
+	BrokerSocket  string `json:"broker_socket"`
+	LauncherPID   int    `json:"launcher_pid"`
+	StateDir      string `json:"state_dir"`
+}
+
+func defaultCLIDataDir() string {
+	if v := strings.TrimSpace(os.Getenv("DIVE_DATA_DIR")); v != "" {
+		return v
+	}
+	cfgDir, err := os.UserConfigDir()
+	if err != nil || cfgDir == "" {
+		return ""
+	}
+	return filepath.Join(cfgDir, "DiveMakeup")
+}
+
+func cliBuiltInStepJSON(cmd control.ParsedOpenskyCommand, slow bool) ([]byte, error) {
+	step := map[string]any{
+		"op":      cmd.Op,
+		"summary": cmd.Op,
+		"slow":    slow,
+	}
+	switch cmd.Op {
+	case "open", "open_app", "open_folder":
+		step["kind"] = domain.ActionOpenApp
+		step["text"] = cmd.Arg
+		step["summary"] = "Open " + cmd.Arg
+	case "scroll":
+		amt := cmd.Amount
+		if amt <= 0 {
+			amt = control.DefaultScrollAmount
+		}
+		dy := float64(amt)
+		if cmd.Arg == "up" || cmd.Arg == "top" {
+			dy = -dy
+		}
+		step["kind"] = domain.ActionScroll
+		step["delta_y"] = dy
+		step["text"] = cmd.Arg
+		step["summary"] = "Scroll " + cmd.Arg
+	case "press":
+		step["kind"] = domain.ActionHotkey
+		step["keys"] = cmd.Keys
+		step["summary"] = "Press " + strings.Join(cmd.Keys, "+")
+	case "type_literal":
+		step["kind"] = domain.ActionText
+		step["text"] = cmd.LiteralText
+		step["summary"] = "Type text"
+	case "click":
+		step["kind"] = domain.ActionClick
+		step["text"] = cmd.Target
+	case "double_click":
+		step["kind"] = domain.ActionDoubleClick
+		step["text"] = cmd.Target
+	case "right_click":
+		step["kind"] = domain.ActionRightClick
+		step["text"] = cmd.Target
+	case "label":
+		step["kind"] = domain.ActionLabel
+		step["text"] = cmd.LiteralText
+	case "point_to":
+		step["kind"] = domain.ActionLabel
+		step["text"] = cmd.Target
+	case "screenshot":
+		step["kind"] = domain.ActionHotkey
+		switch runtime.GOOS {
+		case "darwin":
+			step["keys"] = []string{"Cmd", "Shift", "3"}
+		case "windows":
+			step["keys"] = []string{"Win", "Shift", "S"}
+		default:
+			step["keys"] = []string{"Print"}
+		}
+		step["summary"] = "Take screenshot"
+	default:
+		return nil, fmt.Errorf("cli: unsupported built-in op %q", cmd.Op)
+	}
+	return json.Marshal([]map[string]any{step})
+}
+
+func defaultRunBuiltIn(ctx context.Context, cmd control.ParsedOpenskyCommand, slow bool) error {
+	// 1. Prefer an authenticated RoleUI control ticket to the running dive-launcher.
+	for _, envKey := range []string{"DIVE_CLI_TICKET", "DIVE_LAUNCHER_TICKET"} {
+		ticketPath := strings.TrimSpace(os.Getenv(envKey))
+		if ticketPath == "" {
+			continue
+		}
+		ticket, secret, err := ipc.ConsumeTicketFile(ticketPath)
+		if err != nil {
+			return fmt.Errorf("cli: consume %s: %w", envKey, err)
+		}
+		dialCtx, dialCancel := context.WithTimeout(ctx, 5*time.Second)
+		client, err := ipc.Dial(dialCtx, ticket.SocketPath, ticket.PrincipalID, secret)
+		clear(secret)
+		dialCancel()
+		if err != nil {
+			return fmt.Errorf("cli: dial dive-launcher control socket: %w", err)
+		}
+		defer func() { _ = client.Close() }()
+		req := ipc.UserIntentRequest{
+			Action:        "opensky_builtin",
+			InputOrigin:   "typing",
+			BuiltInOp:     cmd.Op,
+			BuiltInArg:    cmd.Arg,
+			BuiltInSteps:  cmd.Keys,
+			BuiltInAmount: cmd.Amount,
+		}
+		if cmd.LiteralText != "" {
+			req.BuiltInArg = cmd.LiteralText
+		} else if cmd.Target != "" && req.BuiltInArg == "" {
+			req.BuiltInArg = cmd.Target
+		}
+		if slow {
+			req.BuiltInVars = map[string]string{"slow": "true"}
+		}
+		var resp ipc.UserIntentResponse
+		return client.Call(ctx, ipc.MsgUserIntent, req, &resp)
+	}
+
+	// 2. Or execute via sibling dive-runtime -opensky-builtin using an authenticated RoleRuntime broker ticket.
+	if brokerTicket := strings.TrimSpace(os.Getenv("DIVE_BROKER_TICKET")); brokerTicket != "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("cli: resolve executable dir: %w", err)
+		}
+		rtName := "dive-runtime"
+		if runtime.GOOS == "windows" {
+			rtName += ".exe"
+		}
+		rtBin := filepath.Join(filepath.Dir(exe), rtName)
+		rawSteps, err := cliBuiltInStepJSON(cmd, slow)
+		if err != nil {
+			return err
+		}
+		sub := exec.CommandContext(ctx, rtBin, "-opensky-builtin")
+		stdin, err := sub.StdinPipe()
+		if err != nil {
+			return err
+		}
+		sub.Stderr = os.Stderr
+		if err := sub.Start(); err != nil {
+			_ = stdin.Close()
+			return fmt.Errorf("cli: start dive-runtime -opensky-builtin: %w", err)
+		}
+		_, _ = io.WriteString(stdin, brokerTicket+"\n"+string(rawSteps)+"\n")
+		_ = stdin.Close()
+		if err := sub.Wait(); err != nil {
+			return fmt.Errorf("cli: dive-runtime -opensky-builtin failed: %w", err)
+		}
+		return nil
+	}
+
+	// 3. Check default data dir for an active dive-launcher runtime descriptor so we give a clear message.
+	if dir := defaultCLIDataDir(); dir != "" {
+		if raw, err := os.ReadFile(filepath.Join(dir, "runtime.json")); err == nil {
+			var desc cliRuntimeDescriptor
+			if json.Unmarshal(raw, &desc) == nil && desc.ControlSocket != "" {
+				return fmt.Errorf("cli: active dive-launcher detected at %s (pid %d), but authenticated IPC requires DIVE_CLI_TICKET or DIVE_BROKER_TICKET", desc.ControlSocket, desc.LauncherPID)
+			}
+		}
+	}
+	return errors.New("cli: no active dive-broker desktop session found (start dive-launcher or provide DIVE_BROKER_TICKET)")
 }
 
 func openControllingTTY() (io.ReadWriteCloser, error) {
@@ -218,17 +398,29 @@ func escapeCLIText(raw string) string {
 	return b.String()
 }
 
-// promptTTYApproval enforces CLI-2: opens /dev/tty directly (never os.Stdin, so `echo yes |` fails closed),
-// prints escaped action details, generates a fresh cryptographic 4-digit code, and requires exact match.
+// promptTTYApproval enforces CLI-2 and CLI-4: opens /dev/tty directly (never os.Stdin, so `echo yes |`
+// fails closed), snapshots the active window before prompting, prints escaped action details,
+// generates a fresh cryptographic 4-digit code, enforces a 15-second timeout, and re-verifies the
+// active window has not changed before approving.
 func promptTTYApproval(deps cliDeps, heading string, steps []cliActionStep) (bool, error) {
 	if deps.openTTY == nil {
 		return false, errors.New("cli: controlling TTY required for approval (fail-closed)")
+	}
+	var initialWin string
+	if deps.observeWindowFn != nil {
+		w, err := deps.observeWindowFn()
+		if err != nil {
+			return false, fmt.Errorf("cli: observe active window before approval: %w", err)
+		}
+		initialWin = w
 	}
 	tty, err := deps.openTTY()
 	if err != nil {
 		return false, fmt.Errorf("cli: cannot open /dev/tty for approval (piped stdin is forbidden): %w", err)
 	}
-	defer tty.Close()
+	var closeOnce sync.Once
+	closeTTY := func() { closeOnce.Do(func() { _ = tty.Close() }) }
+	defer closeTTY()
 
 	code, err := deps.randDigit()
 	if err != nil {
@@ -258,12 +450,43 @@ func promptTTYApproval(deps cliDeps, heading string, steps []cliActionStep) (boo
 		return false, err
 	}
 
-	br := bufio.NewReaderSize(tty, 256)
-	line, err := br.ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return false, err
+	timeout := deps.ttyTimeout
+	if timeout <= 0 {
+		timeout = defaultCLITTYTimeout
 	}
-	entered := strings.TrimRight(line, "\r\n")
+	type readRes struct {
+		line string
+		err  error
+	}
+	resCh := make(chan readRes, 1)
+	go func() {
+		br := bufio.NewReaderSize(tty, 256)
+		line, rErr := br.ReadString('\n')
+		resCh <- readRes{line: line, err: rErr}
+	}()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	var got readRes
+	select {
+	case got = <-resCh:
+	case <-timer.C:
+		closeTTY()
+		return false, errCLIApprovalTimeout
+	}
+	if got.err != nil && !errors.Is(got.err, io.EOF) {
+		return false, got.err
+	}
+	if deps.observeWindowFn != nil {
+		afterWin, err := deps.observeWindowFn()
+		if err != nil {
+			return false, fmt.Errorf("cli: re-verify active window after approval: %w", err)
+		}
+		if afterWin != initialWin {
+			return false, errCLIWindowChanged
+		}
+	}
+	entered := strings.TrimRight(got.line, "\r\n")
 	if len(entered) != len(code) || subtle.ConstantTimeCompare([]byte(entered), []byte(code)) != 1 {
 		return false, nil
 	}
@@ -430,26 +653,32 @@ func runOpenskyCLI(args []string, deps cliDeps) int {
 		if cliCommandNeedsApproval(cmd) {
 			approved, err := promptTTYApproval(deps, fmt.Sprintf("Run %s?", cmd.Op), []cliActionStep{step})
 			if err != nil {
-				emit(cliEvent{Type: "error", Message: err.Error(), Code: cliExitFailed})
-				return cliExitFailed
+				code := cliExitFailed
+				if errors.Is(err, errCLIApprovalTimeout) || errors.Is(err, errCLIWindowChanged) {
+					code = cliExitDenied
+				}
+				emit(cliEvent{Type: "error", Message: err.Error(), Code: code})
+				return code
 			}
 			if !approved {
-				emit(cliEvent{Type: "error", Message: "approval denied", Code: cliExitFailed})
-				return cliExitFailed
+				emit(cliEvent{Type: "error", Message: "approval denied", Code: cliExitDenied})
+				return cliExitDenied
 			}
 		}
 
 		if cmd.Op == "label" || cmd.Op == "point_to" {
 			emit(cliEvent{Type: "mark", Action: "label", Text: cmd.LiteralText + cmd.Target})
 		}
-		if deps.runBuiltIn != nil {
-			if err := deps.runBuiltIn(ctx, cmd, *slowFlag); err != nil {
-				if isInterrupted() {
-					return cliExitInterrupted
-				}
-				emit(cliEvent{Type: "error", Message: err.Error(), Code: cliExitFailed})
-				return cliExitFailed
+		if deps.runBuiltIn == nil {
+			emit(cliEvent{Type: "error", Message: "cli: no active dive-broker runner available (fail-closed)", Code: cliExitFailed})
+			return cliExitFailed
+		}
+		if err := deps.runBuiltIn(ctx, cmd, *slowFlag); err != nil {
+			if isInterrupted() {
+				return cliExitInterrupted
 			}
+			emit(cliEvent{Type: "error", Message: err.Error(), Code: cliExitFailed})
+			return cliExitFailed
 		}
 		if cmd.Op == "scroll" && (cmd.Arg == "up" || cmd.Arg == "down") {
 			lastScroll = &control.ScrollMemory{Direction: cmd.Arg, At: time.Now()}

@@ -54,8 +54,16 @@ func TestOpenskyBuiltInWorkflowsNumbersAndScrollMemory(t *testing.T) {
 		t.Fatal("missing workflows path")
 	}
 
+	// FLOW-5: empty InputOrigin must fail closed.
+	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{
+		InputOrigin: "",
+		BuiltInOp:   "workflow_list",
+	}); err == nil {
+		t.Fatal("FLOW-5: empty InputOrigin must fail closed")
+	}
+
 	// List returns saved workflow.
-	listResp, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{BuiltInOp: "workflow_list"})
+	listResp, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{InputOrigin: "typing", BuiltInOp: "workflow_list"})
 	if err != nil || !strings.Contains(listResp.Detail, "find-text") {
 		t.Fatalf("workflow_list unexpected: %+v err=%v", listResp, err)
 	}
@@ -91,30 +99,56 @@ func TestOpenskyBuiltInWorkflowsNumbersAndScrollMemory(t *testing.T) {
 		t.Fatalf("expected literal substituted variable, got %q", ranSteps[0][1].Text)
 	}
 
-	// Learn -> review -> cancel discards draft cleanly.
+	// FLOW-2: literal "{{foo}}" inside substituted variable value must NOT falsely fail,
+	// while malformed/unresolved template placeholders still fail closed.
+	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{
+		InputOrigin: "typing",
+		BuiltInOp:   "workflow_run",
+		BuiltInArg:  "find-text",
+		BuiltInVars: map[string]string{"query": "hello {{literal}}"},
+	}); err != nil {
+		t.Fatalf("valid var containing literal braces should succeed, got %v", err)
+	}
+	if _, err := renderWorkflowStepsLiteral(StoredWorkflow{ID: "bad", Name: "bad", Steps: []string{"type {{bad-var}}"}}, nil); !errors.Is(err, ErrWorkflowInvalid) {
+		t.Fatal("malformed template placeholder must fail closed")
+	}
+
+	// Learn -> execute step -> review (valid JSON array!) -> cancel discards draft cleanly.
 	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{InputOrigin: "typing", BuiltInOp: "workflow_learn", BuiltInArg: "draft-flow"}); err != nil {
 		t.Fatalf("workflow_learn failed: %v", err)
 	}
-	rev, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{BuiltInOp: "workflow_review"})
-	if err != nil || !strings.HasPrefix(rev.Detail, "save workflow draft-flow ") {
+	revEmpty, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{InputOrigin: "typing", BuiltInOp: "workflow_review"})
+	if err != nil || revEmpty.Detail != "save workflow draft-flow []" {
+		t.Fatalf("empty draft workflow_review must emit [], got %+v err=%v", revEmpty, err)
+	}
+	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{InputOrigin: "typing", BuiltInOp: "screenshot"}); err != nil {
+		t.Fatalf("screenshot failed: %v", err)
+	}
+	if gotKeys := ranSteps[len(ranSteps)-1][0].Keys; len(gotKeys) == 0 {
+		t.Fatal("screenshot step must populate platform shortcut keys")
+	}
+	rev, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{InputOrigin: "typing", BuiltInOp: "workflow_review"})
+	if err != nil || !strings.HasPrefix(rev.Detail, `save workflow draft-flow ["take screenshot"]`) {
 		t.Fatalf("workflow_review unexpected: %+v err=%v", rev, err)
 	}
-	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{BuiltInOp: "workflow_cancel"}); err != nil {
+	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{InputOrigin: "typing", BuiltInOp: "workflow_cancel"}); err != nil {
 		t.Fatalf("workflow_cancel failed: %v", err)
 	}
-	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{BuiltInOp: "workflow_review"}); err == nil {
+	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{InputOrigin: "typing", BuiltInOp: "workflow_review"}); err == nil {
 		t.Fatal("expected workflow_review after cancel to fail")
 	}
 
 	// NUM-3 & NUM-4: out-of-range number rejected without guessing; valid click forces approval.
 	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{
+		InputOrigin:  "typing",
 		BuiltInOp:    "number_click",
 		NumberTarget: &ipc.NumberClickSpec{Number: 99, Label: "Bad"},
 	}); err == nil {
 		t.Fatal("number_click 99 must fail closed")
 	}
 	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{
-		BuiltInOp: "number_click",
+		InputOrigin: "typing",
+		BuiltInOp:   "number_click",
 		NumberTarget: &ipc.NumberClickSpec{
 			Number: 7,
 			Label:  "Share",
@@ -129,10 +163,10 @@ func TestOpenskyBuiltInWorkflowsNumbersAndScrollMemory(t *testing.T) {
 	}
 
 	// CMD-5: "scroll down" remembers direction so "scroll more" repeats down 200px.
-	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{BuiltInOp: "scroll", BuiltInArg: "down", BuiltInAmount: 600}); err != nil {
+	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{InputOrigin: "typing", BuiltInOp: "scroll", BuiltInArg: "down", BuiltInAmount: 600}); err != nil {
 		t.Fatalf("scroll down failed: %v", err)
 	}
-	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{BuiltInOp: "scroll", BuiltInArg: "more"}); err != nil {
+	if _, err := orch.handleOpenskyBuiltIn(ctx, vp, ipc.UserIntentRequest{InputOrigin: "typing", BuiltInOp: "scroll", BuiltInArg: "more"}); err != nil {
 		t.Fatalf("scroll more within 15s failed: %v", err)
 	}
 	if got := ranSteps[len(ranSteps)-1][0].DeltaY; got != 200 {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/web-casa/divemakeup/internal/control"
 )
@@ -82,8 +83,8 @@ func TestOpenskyCLITTYApprovalFailClosedAndNDJSON(t *testing.T) {
 			return nil
 		},
 	})
-	if code != cliExitFailed || gotLit != "" {
-		t.Fatalf("wrong 4-digit code must deny, got code=%d lit=%q", code, gotLit)
+	if code != cliExitDenied || gotLit != "" {
+		t.Fatalf("wrong 4-digit code must deny with exit 3, got code=%d lit=%q", code, gotLit)
 	}
 
 	ttyOK := &fakeTTY{in: bytes.NewBufferString("4829\n")}
@@ -123,4 +124,73 @@ func TestOpenskyCLITTYApprovalFailClosedAndNDJSON(t *testing.T) {
 			t.Fatalf("CLI must reject %q with exit 2, got %d", bad, code)
 		}
 	}
+
+	// 4. Nil runBuiltIn MUST fail closed with exit 1 and NEVER emit {"type":"done"}.
+	out.Reset()
+	code = runOpenskyCLI([]string{"--json", "scroll down"}, cliDeps{
+		getenv: func(string) string { return "" },
+		stdin:  strings.NewReader(""),
+		stdout: &out,
+		stderr: &errBuf,
+	})
+	if code != cliExitFailed || strings.Contains(out.String(), `"type":"done"`) {
+		t.Fatalf("nil runBuiltIn must fail closed without done event, got code=%d out=%s", code, out.String())
+	}
+
+	// 5. TTY approval timeout (15s policy verified via short injected ttyTimeout) returns cliExitDenied (3).
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	blockTTY := &blockingTTY{r: pr}
+	out.Reset()
+	code = runOpenskyCLI([]string{"--json", "type secret"}, cliDeps{
+		getenv:     func(string) string { return "" },
+		stdin:      strings.NewReader(""),
+		stdout:     &out,
+		stderr:     &errBuf,
+		openTTY:    func() (io.ReadWriteCloser, error) { return blockTTY, nil },
+		randDigit:  func() (string, error) { return "1234", nil },
+		ttyTimeout: 60 * time.Millisecond,
+		runBuiltIn: func(context.Context, control.ParsedOpenskyCommand, bool) error {
+			t.Fatal("runBuiltIn must not execute on timeout")
+			return nil
+		},
+	})
+	if code != cliExitDenied {
+		t.Fatalf("TTY timeout must exit %d, got %d (out=%s)", cliExitDenied, code, out.String())
+	}
+
+	// 6. Active window change during TTY approval returns cliExitDenied (3).
+	winStep := 0
+	ttyWin := &fakeTTY{in: bytes.NewBufferString("5678\n")}
+	out.Reset()
+	code = runOpenskyCLI([]string{"--json", "type secret"}, cliDeps{
+		getenv:    func(string) string { return "" },
+		stdin:     strings.NewReader(""),
+		stdout:    &out,
+		stderr:    &errBuf,
+		openTTY:   func() (io.ReadWriteCloser, error) { return ttyWin, nil },
+		randDigit: func() (string, error) { return "5678", nil },
+		observeWindowFn: func() (string, error) {
+			winStep++
+			if winStep == 1 {
+				return "win-notes", nil
+			}
+			return "win-terminal", nil
+		},
+		runBuiltIn: func(context.Context, control.ParsedOpenskyCommand, bool) error {
+			t.Fatal("runBuiltIn must not execute when active window changed")
+			return nil
+		},
+	})
+	if code != cliExitDenied {
+		t.Fatalf("window change during approval must exit %d, got %d (out=%s)", cliExitDenied, code, out.String())
+	}
 }
+
+type blockingTTY struct {
+	r *io.PipeReader
+}
+
+func (b *blockingTTY) Read(p []byte) (int, error)  { return b.r.Read(p) }
+func (b *blockingTTY) Write(p []byte) (int, error) { return len(p), nil }
+func (b *blockingTTY) Close() error                { return b.r.Close() }

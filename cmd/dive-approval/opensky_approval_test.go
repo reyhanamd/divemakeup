@@ -243,3 +243,58 @@ func TestOpenskySheetVoiceAndKeyboardOrigins(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenskySheetEightLocaleVerbsAndReactiveVoiceAllowedSignal(t *testing.T) {
+	now := time.Now()
+	if approvalSheetBaseHeight >= 236 || approvalSheetCropExtraH >= 118 {
+		t.Fatalf("expected tightened sheet heights, got base=%d cropExtra=%d", approvalSheetBaseHeight, approvalSheetCropExtraH)
+	}
+
+	for _, lang := range []string{"zh", "zh-TW", "ja", "de", "ko", "es", "fr"} {
+		c := approvalCopyFor(lang)
+		m := NewApprovalModel(ApprovalPrompt{
+			ChallengeID:         "ch-loc-" + lang,
+			Epoch:               1,
+			Lang:                lang,
+			ActionKind:          domain.ActionClick,
+			EffectiveEffect:     domain.EffectPay,
+			FloorCategory:       "pay",
+			QuestionHeading:     "Pay this?",
+			CancelVerb:          "Don't pay",
+			VoiceAllowPermitted: false,
+			ArmDelay:            defaultApprovalArmDelay,
+			ExpiresAt:           now.Add(24 * time.Second),
+		}, func() time.Time { return now })
+
+		if m.HeadingText.Get() == "Pay this?" || m.HeadingText.Get() != c.headingPay {
+			t.Fatalf("lang=%s leaked English heading or mismatch: got %q want %q", lang, m.HeadingText.Get(), c.headingPay)
+		}
+		if m.CancelLabel.Get() == "Don't pay" || m.CancelLabel.Get() != c.cancelPay {
+			t.Fatalf("lang=%s leaked English cancel verb: got %q want %q", lang, m.CancelLabel.Get(), c.cancelPay)
+		}
+		hint := m.VoiceHintText.Get()
+		if strings.Contains(hint, "Voice can't approve this.") || !strings.Contains(hint, c.voiceVerbPay) {
+			t.Fatalf("lang=%s voiceBlockedFmt leaked English or missed localized verb: %q", lang, hint)
+		}
+		if m.VoiceAllowed.Get() {
+			t.Fatalf("lang=%s VoiceAllowed signal must be false for pay", lang)
+		}
+		// Reactive LoadPrompt with VoiceAllowPermitted=true flips VoiceAllowed signal for mic icon visibility!
+		m.LoadPrompt(ApprovalPrompt{
+			ChallengeID:         "ch-loc-send-" + lang,
+			Epoch:               2,
+			Lang:                lang,
+			ActionKind:          domain.ActionClick,
+			EffectiveEffect:     domain.EffectSend,
+			FloorCategory:       "send",
+			QuestionHeading:     "Send this?",
+			CancelVerb:          "Don't send",
+			VoiceAllowPermitted: true,
+			ArmDelay:            defaultApprovalArmDelay,
+			ExpiresAt:           now.Add(24 * time.Second),
+		})
+		if !m.VoiceAllowed.Get() || m.CancelLabel.Get() != c.cancelSend {
+			t.Fatalf("lang=%s expected VoiceAllowed=true and localized cancelSend=%q, got allowed=%v cancel=%q", lang, c.cancelSend, m.VoiceAllowed.Get(), m.CancelLabel.Get())
+		}
+	}
+}

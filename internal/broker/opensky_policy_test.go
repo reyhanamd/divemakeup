@@ -1,8 +1,12 @@
 package broker
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"testing"
 	"time"
 
@@ -225,5 +229,193 @@ func TestOpenskyWindowLockRejectsBoundsDrift(t *testing.T) {
 	moved.ActiveWindow.Bounds = domain.Rect{X: 112, Y: 100, Width: 800, Height: 600}
 	if err := isWindowLockTargetAllowed(locked, act, moved); !errors.Is(err, ErrWindowLockFocusDrifted) {
 		t.Fatalf("expected ErrWindowLockFocusDrifted when locked window moved >4px, got %v", err)
+	}
+
+	// One window only blocks record, copy_region, out-of-bounds scroll, and Cmd+Q / Ctrl+Q.
+	for _, tc := range []struct {
+		name string
+		act  domain.Action
+	}{
+		{"record", domain.Action{Kind: domain.ActionRecord, RecordSeconds: 3}},
+		{"copy_region", domain.Action{Kind: domain.ActionCopyRegion, CopyRect: &domain.Rect{X: 10, Y: 10, Width: 50, Height: 50}}},
+		{"scroll_outside", domain.Action{Kind: domain.ActionScroll, TargetPoint: domain.Point{X: 50, Y: 50}, DeltaY: 200}},
+		{"cmd_q", domain.Action{Kind: domain.ActionHotkey, Keys: []string{"Cmd", "Q"}}},
+		{"ctrl_q", domain.Action{Kind: domain.ActionHotkey, Keys: []string{"Ctrl", "Q"}}},
+	} {
+		if err := isWindowLockAllowedAction(locked, tc.act); !errors.Is(err, ErrWindowLockActionOutsideScope) {
+			t.Fatalf("windowLock must block %s, got %v", tc.name, err)
+		}
+	}
+}
+
+func TestOpenskyForceApprovalCannotBypassHighRiskFloors(t *testing.T) {
+	normalWin := domain.WindowIdentity{
+		WindowID:             "win-shop",
+		PID:                  1001,
+		ProcessStartUnixNano: 2002,
+		AppID:                "Safari",
+		Title:                "Checkout",
+		Bounds:               domain.Rect{X: 0, Y: 0, Width: 1200, Height: 800},
+		Integrity:            domain.IntegrityMedium,
+	}
+	termWin := domain.WindowIdentity{
+		WindowID:             "win-term",
+		PID:                  1002,
+		ProcessStartUnixNano: 2003,
+		AppID:                "com.apple.Terminal",
+		Title:                "Terminal — zsh",
+		Bounds:               domain.Rect{X: 0, Y: 0, Width: 1000, Height: 600},
+		Integrity:            domain.IntegrityMedium,
+	}
+	pwWin := domain.WindowIdentity{
+		WindowID:             "win-pw",
+		PID:                  1003,
+		ProcessStartUnixNano: 2004,
+		AppID:                "1Password",
+		Title:                "Password Vault",
+		IsSecureInput:        true,
+		SensitiveApp:         true,
+		Bounds:               domain.Rect{X: 0, Y: 0, Width: 800, Height: 600},
+		Integrity:            domain.IntegrityMedium,
+	}
+
+	for _, tier := range []ApprovalTier{ApprovalTierStandard, ApprovalTierRelaxedSafe, ApprovalTierFullAuto} {
+		// (a) Forced click on "Pay Now" must forbid voice approval and require physical hand.
+		vPay := ClassifyActionFloor(domain.Action{
+			Kind:          domain.ActionClick,
+			TargetPoint:   domain.Point{X: 200, Y: 300},
+			Summary:       "Pay Now",
+			ForceApproval: true,
+		}, normalWin, tier, false)
+		if !vPay.RequireApproval || !vPay.NeedsHand || vPay.VoiceAllowPermitted || vPay.EffectiveRisk != domain.RiskL3HighRisk {
+			t.Fatalf("tier=%s ForceApproval Pay Now must enforce NeedsHand=true VoiceAllowPermitted=false L3, got %+v", tier, vPay)
+		}
+
+		// (b) Forced Enter in Terminal must classify as terminal/terminal_run, EffectRun, and forbid voice approval.
+		vTerm := ClassifyActionFloor(domain.Action{
+			Kind:          domain.ActionPress,
+			Keys:          []string{"Enter"},
+			Summary:       "Press Enter",
+			ForceApproval: true,
+		}, termWin, tier, false)
+		if !vTerm.RequireApproval || !vTerm.NeedsHand || vTerm.VoiceAllowPermitted || vTerm.EffectiveEffect != domain.EffectRun || (vTerm.FloorCategory != "terminal_run" && vTerm.FloorCategory != "terminal") {
+			t.Fatalf("tier=%s ForceApproval Terminal Enter must enforce terminal/terminal_run EffectRun NeedsHand=true VoiceAllowPermitted=false, got %+v", tier, vTerm)
+		}
+
+		// (c) Forced click in password/sensitive window must forbid voice approval and require physical hand.
+		vPw := ClassifyActionFloor(domain.Action{
+			Kind:          domain.ActionClick,
+			TargetPoint:   domain.Point{X: 100, Y: 100},
+			Summary:       "Unlock",
+			ForceApproval: true,
+		}, pwWin, tier, false)
+		if !vPw.RequireApproval || !vPw.NeedsHand || vPw.VoiceAllowPermitted || vPw.EffectiveRisk != domain.RiskL3HighRisk {
+			t.Fatalf("tier=%s ForceApproval password window must enforce NeedsHand=true VoiceAllowPermitted=false L3, got %+v", tier, vPw)
+		}
+
+		// (d) Forced benign named click in non-tainted window still requires approval.
+		vBenign := ClassifyActionFloor(domain.Action{
+			Kind:          domain.ActionClick,
+			TargetPoint:   domain.Point{X: 100, Y: 100},
+			Summary:       "Click #7 (Share)",
+			ForceApproval: true,
+		}, normalWin, tier, false)
+		if !vBenign.RequireApproval || !vBenign.HardFloor {
+			t.Fatalf("tier=%s ForceApproval benign click must require approval, got %+v", tier, vBenign)
+		}
+	}
+}
+
+func TestOpenskyVoiceIntentTimestampBoundsAndTargetRect(t *testing.T) {
+	now := time.Now()
+	b, err := NewSafetyBroker(Config{
+		SessionID: "sess-ts",
+		Executor:  noopOpenskyExecutor{},
+		Verifier: func(_ context.Context, p domain.ActionProposal) (domain.ObservationSnapshot, error) {
+			return domain.ObservationSnapshot{
+				ObservationID:      p.ObservationID,
+				SessionID:          "sess-ts",
+				Epoch:              p.Epoch,
+				DisplayRevision:    1,
+				TargetRevision:     1,
+				CapturedAt:         now,
+				ActiveWindow:       domain.WindowIdentity{WindowID: "w1", PID: 10, ProcessStartUnixNano: 20, AppID: "Notes", Title: "Note", Bounds: domain.Rect{X: 0, Y: 0, Width: 1000, Height: 800}, Integrity: domain.IntegrityMedium},
+				TargetRegionDigest: "dig",
+			}, nil
+		},
+		ApprovalSink: func(ApprovalPrompt) {},
+		NowFn:        func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewSafetyBroker: %v", err)
+	}
+	launcherVP := ipc.VerifiedPrincipal{PrincipalID: "l-1", Role: domain.RoleLauncher, InstanceGen: 1}
+	nowMs := now.UTC().UnixMilli()
+	if _, err := b.ApplyVoiceIntent(launcherVP, ipc.ApprovalVoiceIntentPayload{Decision: "allow", TimestampUnixMs: nowMs + 1000}); err == nil {
+		t.Fatal("future voice timestamp (>now+500ms) must fail closed")
+	}
+	if _, err := b.ApplyVoiceIntent(launcherVP, ipc.ApprovalVoiceIntentPayload{Decision: "allow", TimestampUnixMs: nowMs - 25000}); err == nil {
+		t.Fatal("stale voice timestamp (>24s) must fail closed")
+	}
+
+	r := approvalPromptTargetRect(domain.Action{Kind: domain.ActionClick, TargetPoint: domain.Point{X: 300, Y: 400}}, 300, 400, true, domain.CompositionLayout{}, false)
+	if r == nil || !r.Valid() || !r.Contains(domain.Point{X: 300, Y: 400}) {
+		t.Fatalf("expected valid TargetRect containing (300,400), got %+v", r)
+	}
+	cr := &domain.Rect{X: 50, Y: 60, Width: 120, Height: 80}
+	rCopy := approvalPromptTargetRect(domain.Action{Kind: domain.ActionCopyRegion, CopyRect: cr}, 0, 0, false, domain.CompositionLayout{}, false)
+	if rCopy == nil || *rCopy != *cr {
+		t.Fatalf("expected CopyRegion TargetRect %+v, got %+v", *cr, rCopy)
+	}
+
+	// Verify Retina 2x scaling with non-zero display origin in buildApprovalCropPreviewPNG.
+	frame := image.NewRGBA(image.Rect(0, 0, 800, 600))
+	for y := 0; y < 600; y++ {
+		for x := 0; x < 800; x++ {
+			frame.SetRGBA(x, y, color.RGBA{R: 20, G: 40, B: 60, A: 255})
+		}
+	}
+	// Mark a bright red marker at frame pixel (400, 300), corresponding to logical (300, 200)
+	// on a 2x display starting at logical origin (100, 50) with size (400, 300).
+	for dy := -4; dy <= 4; dy++ {
+		for dx := -4; dx <= 4; dx++ {
+			frame.SetRGBA(400+dx, 300+dy, color.RGBA{R: 255, G: 0, B: 0, A: 255})
+		}
+	}
+	layout := domain.CompositionLayout{
+		Tiles: []domain.DisplayTransform{
+			{
+				DisplayID:      "disp-1",
+				LogicalBounds:  domain.Rect{X: 100, Y: 50, Width: 400, Height: 300},
+				PhysicalBounds: domain.Rect{X: 100, Y: 50, Width: 800, Height: 600},
+				ScaleFactor:    2.0,
+			},
+		},
+	}
+	rawPNG := buildApprovalCropPreviewPNG(frame, nil, domain.Action{
+		Kind:      domain.ActionCopyRegion,
+		DisplayID: "disp-1",
+		CopyRect:  &domain.Rect{X: 280, Y: 180, Width: 40, Height: 40},
+	}, layout, false)
+	if len(rawPNG) == 0 {
+		t.Fatal("expected non-empty crop PNG for CopyRegion with Retina layout")
+	}
+	decoded, err := png.Decode(bytes.NewReader(rawPNG))
+	if err != nil {
+		t.Fatalf("decode crop PNG: %v", err)
+	}
+	foundRed := false
+	bounds := decoded.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y && !foundRed; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, _, _ := decoded.At(x, y).RGBA()
+			if r > 0xd000 && g < 0x3000 {
+				foundRed = true
+				break
+			}
+		}
+	}
+	if !foundRed {
+		t.Fatal("crop preview missed Retina-scaled CopyRegion red marker")
 	}
 }

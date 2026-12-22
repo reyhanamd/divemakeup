@@ -545,6 +545,7 @@ func New(cfg Config) (*Orchestrator, error) {
 		return nil, fmt.Errorf("launcher: start control IPC server: %w", err)
 	}
 	o.controlSrv = srv
+	writeLauncherRuntimeDescriptor(stateDir, controlSock, brokerSock)
 	return o, nil
 }
 
@@ -2032,7 +2033,49 @@ func (o *Orchestrator) Close(ctx context.Context) error {
 	if o.ownRuntimeDir {
 		_ = os.RemoveAll(o.runtimeDir)
 	}
+	if o.stateDir != "" {
+		_ = os.Remove(filepath.Join(o.stateDir, "runtime.json"))
+	}
 	return errors.Join(errExec, errLocal, errSTT, errSrv, errGuard)
+}
+
+func writeLauncherRuntimeDescriptor(stateDir, controlSock, brokerSock string) {
+	if strings.TrimSpace(stateDir) == "" || strings.TrimSpace(controlSock) == "" {
+		return
+	}
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return
+	}
+	path := filepath.Join(stateDir, "runtime.json")
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	desc := map[string]any{
+		"control_socket": controlSock,
+		"broker_socket":  brokerSock,
+		"launcher_pid":   os.Getpid(),
+		"state_dir":      stateDir,
+		"version":        Version,
+	}
+	raw, err := json.Marshal(desc)
+	if err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(stateDir, ".runtime-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	_ = tmp.Chmod(0o600)
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	_ = tmp.Close()
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+	}
 }
 
 func (o *Orchestrator) brokerWindowLockStatus(ctx context.Context) (bool, string, string) {

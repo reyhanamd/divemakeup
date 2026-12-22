@@ -12,10 +12,16 @@ import (
 	"flag"
 	"fmt"
 	"image"
+	"image/color"
+	"image/color/palette"
+	"image/draw"
+	"image/gif"
 	"image/jpeg"
+	"image/png"
 	"log/slog"
 	"math"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -194,6 +200,187 @@ func actionHasTargetPoint(act domain.Action) bool {
 		// once inside SafetyBroker.Propose never switch digest modes between Propose and Dispatch.
 		return false
 	}
+}
+
+// copyAuthorizedScreenRegion captures the authorized display frame, crops rect accounting for
+// display origin & Retina scale factor, writes a 0600 PNG into capturesDir, and attempts a safe
+// non-shell clipboard copy when platform clipboard utilities are installed.
+func copyAuthorizedScreenRegion(ctx context.Context, obs *observe.Observer, sessionID string, epochs *domain.EpochController, rect domain.Rect, capturesDir string) error {
+	if !rect.Valid() {
+		return errors.New("broker: invalid copy_region bounds")
+	}
+	snap, err := obs.Capture(ctx, ports.CaptureRequest{
+		SessionID: sessionID,
+		Epoch:     epochs.Current(),
+		ShareMode: domain.ShareFollowActive,
+	})
+	if err != nil {
+		return err
+	}
+	if len(snap.EncodedJPEG) == 0 {
+		return errors.New("broker: copy_region capture returned empty frame")
+	}
+	img, err := jpeg.Decode(bytes.NewReader(snap.EncodedJPEG))
+	if err != nil || img == nil {
+		return fmt.Errorf("broker: decode copy_region frame: %w", err)
+	}
+	fb := img.Bounds()
+	physicalSpace := domain.DesktopUsesPhysicalCoords(runtime.GOOS)
+	p0 := domain.Point{X: rect.X, Y: rect.Y}
+	p1 := domain.Point{X: rect.X + rect.Width, Y: rect.Y + rect.Height}
+	if len(snap.Layout.Tiles) > 0 {
+		if m0, _, ok0 := resolveImageTargetPointForSpace(domain.ActionProposal{Action: domain.Action{TargetPoint: p0}}, snap, fb, physicalSpace); ok0 {
+			p0 = m0
+		}
+		if m1, _, ok1 := resolveImageTargetPointForSpace(domain.ActionProposal{Action: domain.Action{TargetPoint: domain.Point{X: p1.X - 1, Y: p1.Y - 1}}}, snap, fb, physicalSpace); ok1 {
+			p1 = domain.Point{X: m1.X + 1, Y: m1.Y + 1}
+		}
+	}
+	x0 := min(max(int(math.Floor(min(p0.X, p1.X))), fb.Min.X), fb.Max.X-1)
+	y0 := min(max(int(math.Floor(min(p0.Y, p1.Y))), fb.Min.Y), fb.Max.Y-1)
+	x1 := min(max(int(math.Ceil(max(p0.X, p1.X))), x0+1), fb.Max.X)
+	y1 := min(max(int(math.Ceil(max(p0.Y, p1.Y))), y0+1), fb.Max.Y)
+	cropped := image.NewRGBA(image.Rect(0, 0, x1-x0, y1-y0))
+	draw.Draw(cropped, cropped.Bounds(), img, image.Pt(x0, y0), draw.Src)
+
+	if err := os.MkdirAll(capturesDir, 0o700); err != nil {
+		return err
+	}
+	if fi, stErr := os.Lstat(capturesDir); stErr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return errors.New("broker: refusing symlink captures directory")
+	}
+	tmp, err := os.CreateTemp(capturesDir, "copy-region-*.png")
+	if err != nil {
+		return err
+	}
+	outPath := tmp.Name()
+	_ = tmp.Chmod(0o600)
+	encErr := png.Encode(tmp, cropped)
+	closeErr := tmp.Close()
+	if encErr != nil || closeErr != nil {
+		_ = os.Remove(outPath)
+		return errors.Join(encErr, closeErr)
+	}
+	// Best-effort clipboard copy using fixed argv (zero shell interpolation).
+	switch runtime.GOOS {
+	case "darwin":
+		if osa, lErr := exec.LookPath("osascript"); lErr == nil {
+			c := exec.CommandContext(ctx, osa,
+				"-e", "on run argv",
+				"-e", "set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)",
+				"-e", "end run",
+				"--", outPath)
+			_ = c.Run()
+		}
+	case "linux":
+		if xclip, lErr := exec.LookPath("xclip"); lErr == nil {
+			_ = exec.CommandContext(ctx, xclip, "-selection", "clipboard", "-t", "image/png", "-i", outPath).Run()
+		} else if wl, lErr := exec.LookPath("wl-copy"); lErr == nil {
+			if raw, rErr := os.ReadFile(outPath); rErr == nil {
+				cmd := exec.CommandContext(ctx, wl, "--type", "image/png")
+				cmd.Stdin = bytes.NewReader(raw)
+				_ = cmd.Run()
+			}
+		}
+	}
+	return nil
+}
+
+// recordAuthorizedScreenGIF captures a bounded 1..15s silent animated GIF into outputDir
+// using pure-Go stdlib image/gif with zero shell spawning and strict cancellation/privacy checks.
+func recordAuthorizedScreenGIF(ctx context.Context, obs *observe.Observer, sessionID string, epochs *domain.EpochController, seconds int, outputDir string) (string, error) {
+	if seconds < executor.MinRecordSeconds || seconds > executor.MaxRecordSeconds {
+		return "", fmt.Errorf("broker: record duration %ds out of bounds", seconds)
+	}
+	if fi, stErr := os.Lstat(outputDir); stErr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("broker: refusing symlink recording output directory")
+	}
+	if err := os.MkdirAll(outputDir, 0o700); err != nil {
+		return "", err
+	}
+	const frameInterval = 500 * time.Millisecond
+	deadline := time.Now().Add(time.Duration(seconds) * time.Second)
+	anim := &gif.GIF{}
+	pal := color.Palette(palette.Plan9)
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		snap, err := obs.Capture(ctx, ports.CaptureRequest{
+			SessionID: sessionID,
+			Epoch:     epochs.Current(),
+			ShareMode: domain.ShareFollowActive,
+		})
+		if err != nil {
+			return "", err
+		}
+		if len(snap.EncodedJPEG) > 0 {
+			if img, dErr := jpeg.Decode(bytes.NewReader(snap.EncodedJPEG)); dErr == nil && img != nil {
+				palImg := scaleDownToPaletted(img, 960, pal)
+				anim.Image = append(anim.Image, palImg)
+				anim.Delay = append(anim.Delay, int(frameInterval/(10*time.Millisecond)))
+			}
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		wait := time.Until(deadline)
+		if wait > frameInterval {
+			wait = frameInterval
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", ctx.Err()
+		case <-timer.C:
+		}
+	}
+	if len(anim.Image) == 0 {
+		return "", errors.New("broker: screen recording captured zero frames")
+	}
+	name := fmt.Sprintf("dive-recording-%s.gif", time.Now().UTC().Format("20060102-150405"))
+	finalPath := filepath.Join(outputDir, name)
+	tmp, err := os.CreateTemp(outputDir, ".dive-recording-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tmpName := tmp.Name()
+	_ = tmp.Chmod(0o600)
+	if err := gif.EncodeAll(tmp, anim); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return "", err
+	}
+	if err := os.Rename(tmpName, finalPath); err != nil {
+		_ = os.Remove(tmpName)
+		return "", err
+	}
+	return finalPath, nil
+}
+
+func scaleDownToPaletted(src image.Image, maxW int, pal color.Palette) *image.Paletted {
+	b := src.Bounds()
+	sw, sh := b.Dx(), b.Dy()
+	dw, dh := sw, sh
+	if maxW > 0 && sw > maxW {
+		dw = maxW
+		dh = max(1, (sh*dw)/sw)
+	}
+	dst := image.NewPaletted(image.Rect(0, 0, dw, dh), pal)
+	for y := 0; y < dh; y++ {
+		sy := b.Min.Y + (y*sh)/dh
+		for x := 0; x < dw; x++ {
+			sx := b.Min.X + (x*sw)/dw
+			dst.Set(x, y, src.At(sx, sy))
+		}
+	}
+	return dst
 }
 
 func pointInImageBounds(pt domain.Point, b image.Rectangle) bool {
@@ -865,7 +1052,8 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 	var watcher *takeover.Watcher
 	var layoutMu sync.RWMutex
 	var lastTiles []domain.DisplayTransform
-	exec := executor.New(executor.Options{
+	axRunner := observe.NewBoundedAXRunner(2, 400*time.Millisecond)
+	execRunner := executor.New(executor.Options{
 		SourceTag: sourceTag,
 		OnAutomationState: func(active bool) {
 			if watcher != nil {
@@ -877,6 +1065,12 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 		},
 		IsSlowerMouse: func() bool {
 			return liveSlowerMouse.Load()
+		},
+		CopyRegionFn: func(ctx context.Context, rect domain.Rect) error {
+			return copyAuthorizedScreenRegion(ctx, obs, sessionID, epochs, rect, filepath.Join(filepath.Dir(socketPath), "captures"))
+		},
+		RecordFn: func(ctx context.Context, seconds int, outputDir string) (string, error) {
+			return recordAuthorizedScreenGIF(ctx, obs, sessionID, epochs, seconds, outputDir)
 		},
 	})
 
@@ -979,10 +1173,32 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 			SessionID:              sessionID,
 			Epochs:                 epochs,
 			Ledger:                 ledger,
-			Executor:               exec,
+			Executor:               execRunner,
 			Verifier:               liveVerifier,
 			WindowLockObserver:     windowLockObserver,
 			ObserverFn:             brokerObserver,
+			UIElementsFn: func(ctx context.Context, pid int) ([]ipc.ObservedUIElement, error) {
+				snap, err := observe.SnapshotUIElements(ctx, axRunner, pid)
+				if err != nil {
+					return nil, err
+				}
+				out := make([]ipc.ObservedUIElement, 0, len(snap.Elements))
+				for _, el := range snap.Elements {
+					if el.Sensitive {
+						continue
+					}
+					out = append(out, ipc.ObservedUIElement{
+						ID:          el.ID,
+						Role:        el.Role,
+						Name:        el.Name,
+						ParentTitle: el.ParentTitle,
+						Bounds:      el.Bounds,
+						Enabled:     el.Enabled,
+						Focused:     el.Focused,
+					})
+				}
+				return out, nil
+			},
 			PreDispatchSettleDelay: 35 * time.Millisecond, // Pi Shard 1 P1-1: single-capture JPEG patch verification active in production.
 			PostApprovalFocusWait:  broker.DefaultPostApprovalFocusWait,
 			Telemetry:              rec,

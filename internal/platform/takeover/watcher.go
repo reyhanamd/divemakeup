@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -147,6 +148,7 @@ type Watcher struct {
 	automationGraceUntilNano atomic.Int64  // monotonic offset from baseTime in ns for 250ms post-automation async OS tap drain; -1 when unset
 	mouseMode                atomic.Uint32 // 0 = MouseModeStrict (default), 1 = MouseModeCoexist
 	linuxSensitivity         atomic.Uint32 // 0 = easily (default), 1 = normal, 2 = less
+	linuxSensitivityEnabled  bool          // true on Linux so Spec §6.4 3-tier pause-on-move governs MouseModeCoexist
 
 	linuxSensMu         sync.Mutex
 	linuxDriftActive    bool
@@ -216,10 +218,11 @@ func newWithRunner(runner nativeRunner, opts Options) *Watcher {
 		nowFn = time.Now
 	}
 	w := &Watcher{
-		opts:     opts,
-		runner:   runner,
-		nowFn:    nowFn,
-		baseTime: nowFn(),
+		opts:                    opts,
+		runner:                  runner,
+		nowFn:                   nowFn,
+		baseTime:                nowFn(),
+		linuxSensitivityEnabled: runtime.GOOS == "linux",
 	}
 	if ar, ok := runner.(automationAwareRunner); ok {
 		ar.setAutomationChecker(w.automationActive.Load)
@@ -557,9 +560,10 @@ func (w *Watcher) RecordPointerBaseline(pt domain.Point) {
 	w.deadZoneMu.Unlock()
 }
 
-// ResetDeadZoneOnEpochChange clears any active micro-jitter window and stuck mouse-button state on epoch revocation.
+// ResetDeadZoneOnEpochChange clears any active micro-jitter window, Linux drift window, and stuck mouse-button state on epoch revocation.
 func (w *Watcher) ResetDeadZoneOnEpochChange() {
 	w.clearMouseButtonHeld()
+	w.resetLinuxDriftWindow()
 	w.deadZoneMu.Lock()
 	w.hasPointerBase = false
 	w.resetDeadZoneWindowLocked()
@@ -796,6 +800,7 @@ func (w *Watcher) Start(ctx context.Context, onSignal func(ports.TakeoverSignal)
 		}
 		if ev.kind == rawPointerMove &&
 			w.MouseMode() == MouseModeCoexist &&
+			!w.linuxSensitivityEnabled &&
 			!w.IsMouseButtonHeld() &&
 			len(rawCh) >= cap(rawCh)/2 {
 			// Passive pointer moves are discarded in MouseModeCoexist when no mouse button is held;
@@ -1033,6 +1038,7 @@ func (w *Watcher) processRawEvent(ev rawInputEvent) (ports.TakeoverSignal, bool)
 	if w.opts.ExpectedSourceTag != 0 && ev.sourceTag == w.opts.ExpectedSourceTag && w.isExpectedSourceTagArmed(now) {
 		if ev.hasPoint && ev.point.Valid() {
 			w.RecordPointerBaseline(ev.point)
+			w.resetLinuxDriftWindow()
 		}
 		return ports.TakeoverSignal{}, false
 	}
@@ -1040,17 +1046,36 @@ func (w *Watcher) processRawEvent(ev rawInputEvent) (ports.TakeoverSignal, bool)
 	case rawMouseButtonUp:
 		w.clearApprovalPressInside()
 		w.markMouseButtonUp()
+		w.resetLinuxDriftWindow()
 		return ports.TakeoverSignal{}, false
 	case rawMouseClick:
 		w.markMouseButtonDown()
+		if w.linuxSensitivityEnabled && ev.hasPoint && ev.point.Valid() {
+			w.linuxSensMu.Lock()
+			w.linuxDriftActive = true
+			w.linuxDriftAnchor = ev.point
+			w.linuxDriftStartedAt = now
+			w.linuxDriftLastAt = now
+			w.linuxDriftLastPt = ev.point
+			w.linuxSensMu.Unlock()
+		}
 	case rawMouseDrag:
 		w.refreshMouseButtonHeld()
 	}
 	if w.approvalExcludesPointer(now, ev) {
 		return ports.TakeoverSignal{}, false
 	}
-	if w.MouseMode() == MouseModeCoexist && ev.kind == rawPointerMove && !w.IsMouseButtonHeld() {
-		return ports.TakeoverSignal{}, false
+	if w.MouseMode() == MouseModeCoexist && ev.kind == rawPointerMove {
+		duringClick := w.IsMouseButtonHeld()
+		if w.linuxSensitivityEnabled {
+			if !ev.hasPoint || w.ShouldPauseOnLinuxMove(now, ev.point, duringClick) {
+				// Threshold exceeded on Linux: fall through to pause/takeover!
+			} else {
+				return ports.TakeoverSignal{}, false
+			}
+		} else if !duringClick {
+			return ports.TakeoverSignal{}, false
+		}
 	}
 	if ev.kind == rawPointerMove && w.absorbWithinGentleDeadZone(now, ev) {
 		return ports.TakeoverSignal{}, false

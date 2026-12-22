@@ -63,6 +63,7 @@ func TestV078CoexistModeIgnoresPassiveMoveButArmsDeliberateInputsFast(t *testing
 		NowFn:             clock,
 	})
 	w.SetMouseMode(MouseModeCoexist)
+	w.linuxSensitivityEnabled = false // Tests non-Linux (macOS/Windows) pure coexist passive-move ignore semantics.
 
 	sigCh := make(chan ports.TakeoverSignal, 16)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -248,6 +249,7 @@ func TestIssue16CoexistPassiveMoveSheddingVsStrictOverflow(t *testing.T) {
 	fr1 := &fakeRunner{}
 	w1 := newWithRunner(fr1, Options{HeartbeatInterval: 20 * time.Millisecond, HeartbeatTimeout: 500 * time.Millisecond})
 	w1.SetMouseMode(MouseModeCoexist)
+	w1.linuxSensitivityEnabled = false // Tests non-Linux (macOS/Windows) pure coexist shedding semantics.
 	block1 := make(chan struct{})
 	var closeBlock1 sync.Once
 	unlock1 := func() { closeBlock1.Do(func() { close(block1) }) }
