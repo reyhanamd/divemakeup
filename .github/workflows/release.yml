@@ -98,7 +98,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
+            runner: macos-15-intel
           - arch: amd64
             runner: macos-15-intel
     steps:
@@ -112,11 +112,11 @@ jobs:
           cache: true
 
       - name: Run native macOS unit tests (-race) before signing
-        if: ${{ matrix.arch == 'arm64' }}
+        if: ${{ matrix.arch == 'amd64' }}
         env:
           GOTOOLCHAIN: local
           CGO_ENABLED: "1"
-        run: go test -race -count=1 ./...
+        run: go test -race -p 2 -count=1 ./...
 
       - name: Import Apple Developer ID signing certificate (if configured)
         env:

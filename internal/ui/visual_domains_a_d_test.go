@@ -24,6 +24,9 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 		ScreenRecording: "denied",
 		Microphone:      "not_determined",
 	})
+	// Pin Preview OS to darwin because TC-A03/TC-A04 specifically verify macOS TCC Screen Recording
+	// (Windows skips OnboardingStepPermissions by design in Opensky 0.9.9).
+	st.osOverride = "darwin"
 	var startClicks, nextClicks, skipClicks, finishClicks int
 	st.OnStart = func() {
 		startClicks++
