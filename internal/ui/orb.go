@@ -332,3 +332,123 @@ func RenderVoiceWaveWithRMS(activeFn func() bool, rmsFn func() float32, reduceMo
 	}
 	return el
 }
+
+// RenderMountainWave draws Opensky v0.9.9's 3-ridge mountain voice shape (104x26 in Listening,
+// 56x20 in Waiting) driven strictly by real microphone RMS [0, 1].
+// When silent (rms == 0), it displays a low alive ridge baseline so the user knows the mic is live
+// without faking speech. Under Reduce Motion, ridges rise in place vertically with zero horizontal scroll.
+func RenderMountainWave(w, h float32, activeFn func() bool, rmsFn func() float32, reduceMotionFn func() bool) ui.Element {
+	if w <= 0 {
+		w = osWaveListenW
+	}
+	if h <= 0 {
+		h = osWaveListenH
+	}
+	el := ui.Box().Style(s.Width(w), s.Height(h), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+		if p == nil || r.Empty() || activeFn == nil || !activeFn() {
+			return
+		}
+		reduce := p.ReduceMotion()
+		if reduceMotionFn != nil && reduceMotionFn() {
+			reduce = true
+		}
+		var rms float32
+		if rmsFn != nil {
+			v := rmsFn()
+			if !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0) && v > 0 {
+				if v > 1 {
+					v = 1
+				}
+				rms = v
+			}
+		}
+
+		var phase float64
+		if !reduce {
+			if rms > 0.01 {
+				phase = float64(p.Now().UnixNano()) / 1e9 * 5.2
+				p.AnimationFrame()
+			} else {
+				phase = float64(p.Now().UnixNano()) / 1e9 * 1.8
+				p.AnimationFrameRate(30)
+			}
+		}
+
+		baseY := r.Y + r.H - 2
+		maxAmp := r.H - 4
+		if maxAmp < 6 {
+			maxAmp = 6
+		}
+		type ridgeSpec struct {
+			ampScale float64
+			baseFrac float64
+			freq     float64
+			shift    float64
+			fill     s.Color
+			stroke   s.Color
+			strokeW  float32
+		}
+		ridges := [3]ridgeSpec{
+			// Back ice-blue silhouette ridge
+			{ampScale: 0.72, baseFrac: 0.22, freq: 1.0, shift: -0.9, fill: s.RGBA(0x66, 0xd7, 0xff, 0.28), stroke: s.RGBA(0x66, 0xd7, 0xff, 0.55), strokeW: 1.0},
+			// Mid sky-blue mountain ridge
+			{ampScale: 0.86, baseFrac: 0.19, freq: 1.18, shift: 0.75, fill: s.RGBA(0x26, 0x8b, 0xff, 0.44), stroke: s.RGBA(0x66, 0xd7, 0xff, 0.85), strokeW: 1.15},
+			// Primary white foreground mountain ridge
+			{ampScale: 1.0, baseFrac: 0.16, freq: 1.32, shift: 0.0, fill: s.RGBA(0xff, 0xff, 0xff, 0.90), stroke: osText, strokeW: 1.4},
+		}
+
+		const samples = 24
+		if rms > 0.05 && !reduce {
+			glowRect := ui.Rect{X: r.X + r.W*0.18, Y: baseY - maxAmp*rms*0.65, W: r.W * 0.64, H: maxAmp*rms*0.65 + 2}
+			p.Fill(glowRect, s.RGBA(0x7c, 0xc4, 0xff, 0.16*rms), glowRect.H*0.5)
+		}
+
+		for ri, rg := range ridges {
+			path := &ui.Path{}
+			crest := &ui.Path{}
+			path.MoveTo(r.X, baseY)
+			for i := 0; i <= samples; i++ {
+				u := float64(i) / float64(samples)
+				// Smooth center bell envelope so ridges taper cleanly to baseline at left/right edges.
+				env := math.Pow(math.Sin(u*math.Pi), 1.45)
+				var mod float64
+				if reduce {
+					// In-place vertical rise only — zero horizontal phase scroll.
+					mod = 0.62 + 0.38*math.Sin((u-0.5)*math.Pi*2.4*rg.freq+rg.shift)
+					if mod < 0.2 {
+						mod = 0.2
+					}
+				} else {
+					waveA := 0.5 + 0.5*math.Sin((u-0.5)*math.Pi*2.8*rg.freq+rg.shift+phase*float64(ri+1)*0.42)
+					waveB := 0.5 + 0.5*math.Cos((u-0.5)*math.Pi*5.2*rg.freq-phase*0.65+float64(ri))
+					mod = 0.40 + 0.60*(0.65*waveA+0.35*waveB)
+				}
+				frac := rg.baseFrac*env + float64(rms)*rg.ampScale*env*mod
+				if frac > 1.0 {
+					frac = 1.0
+				}
+				px := r.X + float32(u)*r.W
+				py := baseY - float32(frac)*maxAmp
+				path.LineTo(px, py)
+				if i == 0 {
+					crest.MoveTo(px, py)
+				} else {
+					crest.LineTo(px, py)
+				}
+			}
+			path.LineTo(r.X+r.W, baseY).Close()
+			p.FillPath(path, rg.fill)
+			p.StrokePath(crest, rg.strokeW, rg.stroke)
+		}
+	})
+	if activeFn != nil {
+		ui.Watch(activeFn, func(_, _ bool) { el.Repaint() })
+	}
+	if rmsFn != nil {
+		ui.Watch(rmsFn, func(_, _ float32) { el.Repaint() })
+	}
+	if reduceMotionFn != nil {
+		ui.Watch(reduceMotionFn, func(_, _ bool) { el.Repaint() })
+	}
+	return el
+}

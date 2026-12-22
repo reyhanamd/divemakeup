@@ -14,10 +14,10 @@ import (
 )
 
 const (
-	// NumberBadgeTTL bounds how long "显示编号" overlays stay active for "点击 N" targeting.
-	NumberBadgeTTL = 30 * time.Second
-	// MaxNumberBadges caps rendered numbered callout badges to keep screens uncluttered.
-	MaxNumberBadges = 24
+	// NumberBadgeTTL bounds how long "显示编号" overlays stay active (Opensky NUM-1: 20s).
+	NumberBadgeTTL = 20 * time.Second
+	// MaxNumberBadges caps rendered numbered callout badges (Opensky NUM-1: 48).
+	MaxNumberBadges = 48
 	// ScrollFollowUpTTL bounds the stateful window for "再滚一点" / "往回一点" follow-ups.
 	ScrollFollowUpTTL = 15 * time.Second
 	// BarClickDodgeMarginPx expands bar hit-avoidance bounds when clicking directly under the bar.
@@ -255,6 +255,24 @@ func BuildNumberedTargets(elements []observe.UIElement, winBounds domain.Rect, d
 			if dup {
 				continue
 			}
+			bx := cx - dispOrigin.X - overlayInset.X
+			by := cy - dispOrigin.Y - overlayInset.Y
+			// Anchor badge on the top-left corner rim so short button labels stay unobstructed.
+			if el.Bounds.Width >= 28 && el.Bounds.Height >= 20 {
+				bx = max(14.0, el.Bounds.X-dispOrigin.X-overlayInset.X+2)
+				by = max(14.0, el.Bounds.Y-dispOrigin.Y-overlayInset.Y+2)
+			}
+			// NUM-5: skip badges whose >=27px square bounds would overlap a previously placed badge.
+			overlaps := false
+			for _, prev := range badges {
+				if math.Abs(prev.X-bx) < float64(osNumberBadgeSize+2) && math.Abs(prev.Y-by) < float64(osNumberBadgeSize+2) {
+					overlaps = true
+					break
+				}
+			}
+			if overlaps {
+				continue
+			}
 			idx := len(targets) + 1
 			targets = append(targets, NumberedTarget{
 				Index:  idx,
@@ -263,18 +281,11 @@ func BuildNumberedTargets(elements []observe.UIElement, winBounds domain.Rect, d
 				Bounds: el.Bounds,
 				Center: domain.Point{X: cx, Y: cy},
 			})
-			bx := cx - dispOrigin.X - overlayInset.X
-			by := cy - dispOrigin.Y - overlayInset.Y
-			// Anchor badge on the top-left corner rim so short button labels stay unobstructed.
-			if el.Bounds.Width >= 28 && el.Bounds.Height >= 20 {
-				bx = max(12.0, el.Bounds.X-dispOrigin.X-overlayInset.X+2)
-				by = max(12.0, el.Bounds.Y-dispOrigin.Y-overlayInset.Y+2)
-			}
 			badges = append(badges, NumberedBadge{
 				Number: idx,
 				X:      bx,
 				Y:      by,
-				Color:  "#2563EB",
+				Color:  osNumberBadgeHex,
 			})
 		}
 		return targets, badges

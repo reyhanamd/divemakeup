@@ -59,8 +59,9 @@ func TestV078Opensky_TypingStopsListeningAndExecPlaceholder(t *testing.T) {
 			t.Fatalf("empty QuickInputExecPlaceholder for %s", lang)
 		}
 	}
-	if _, ok := tt.Find(v078For(LangZH).QuickInputExecPlaceholder); !ok {
-		t.Fatalf("expected AI auto placeholder %q when ExecMode=true; access=%+v", v078For(LangZH).QuickInputExecPlaceholder, tt.AccessAll())
+	// Opensky v0.9.9 Bar keeps calm uniform Ask placeholder across modes (zero mode clutter).
+	if _, ok := tt.Find(osCopyFor(LangZH).AskPlaceholder); !ok {
+		t.Fatalf("expected uniform Ask placeholder %q; access=%+v", osCopyFor(LangZH).AskPlaceholder, tt.AccessAll())
 	}
 
 	// Listening with empty draft shows Stop in the exact same right-end slot.
@@ -555,8 +556,8 @@ func TestV078Opensky_DraftNotResurrectedAcrossCancelOrVoiceTask(t *testing.T) {
 }
 
 func TestV078Opensky_NumberBadgesAsyncFailClosedAndWindowBinding(t *testing.T) {
-	if NumberBadgeTTL != 30*time.Second {
-		t.Fatalf("NumberBadgeTTL = %v, want 30s", NumberBadgeTTL)
+	if NumberBadgeTTL != 20*time.Second {
+		t.Fatalf("NumberBadgeTTL = %v, want 20s", NumberBadgeTTL)
 	}
 	// QuickInputWindowOptions(nil) must not panic.
 	nilOpts := QuickInputWindowOptions(nil)

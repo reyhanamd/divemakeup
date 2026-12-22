@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/egoist/mygo"
@@ -12,24 +13,26 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/web-casa/divemakeup/internal/buildflags"
+	"github.com/web-casa/divemakeup/internal/control"
 )
 
 const (
-	islandSheetCompactWidth   = 368
-	islandSheetExecBadgeWidth = 436
-	islandSheetExpandedWidth  = 368
-	islandSheetBarHeight      = 44
-	islandSheetPadV           = 12
-	islandSheetPermStripH     = 136
-	islandSheetNoAICardH      = 140
-	islandSheetReplyMinH      = 128
-	islandSheetReplyMaxH      = 340
-	islandSheetOuterGap       = 6
-	islandSheetReplyChromeH   = islandSheetBarHeight + islandSheetPadV + islandSheetOuterGap
-	islandSheetReplyMaxDrawH  = islandSheetReplyMaxH - islandSheetReplyChromeH
+	islandSheetCompactWidth   = osBarTypingWidth // 320px exact Opensky v0.9.9 Typing Bar (bar-typing.jpg)
+	islandSheetExecBadgeWidth = osSheetWidth     // 352px max unified sheet width
+	islandSheetExpandedWidth  = osSheetWidth     // 352px exact Opensky v0.9.9 Sheet width (settings.jpg / bar-reply.jpg)
+	islandSheetBarHeight      = osBarHeight      // 42px exact Opensky v0.9.9 Bar height
+	islandSheetPadV           = 0                // Pixel-flush Night-Blue single object
+	islandSheetPermStripH     = 112
+	islandSheetNoAICardH      = 136
+	islandSheetRecoveryCardH  = 152
+	islandSheetReplyMinH      = 92
+	islandSheetReplyMaxH      = osBarHeight + osReplyMaxHeight + 24 // 42px Bar + <=262px scrollable body + padding
+	islandSheetOuterGap       = 0
+	islandSheetReplyChromeH   = osBarHeight + 20
+	islandSheetReplyMaxDrawH  = osReplyMaxHeight
 )
 
-// IslandSheetMode selects the active drawer panel beneath the pixel-flush IslandSheet prompt bar.
+// IslandSheetMode selects the active drawer panel inside the single-object Night-Blue Bar & Sheet.
 type IslandSheetMode int
 
 const (
@@ -47,36 +50,52 @@ type islandSizePair struct {
 	w, h int
 }
 
-var iconIslandArrowUp = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>`))
+var iconIslandArrowUp = osSVGArrowUp
 
-// QuickInputState holds reactive state for the Spotlight-style floating QuickInput / IslandSheet bar.
+// QuickInputState holds reactive state for the unified Night-Blue single-object Bar & Sheet.
 type QuickInputState struct {
-	Lang                   *ui.Signal[Language]
-	Theme                  *ui.Signal[ThemeMode]
-	Draft                  *ui.Signal[string]
-	ErrorText              *ui.Signal[string]
-	Mode                   *ui.Signal[IslandSheetMode]
-	Busy                   *ui.Signal[bool]
-	Listening              *ui.Signal[bool]
-	VoiceConnecting        *ui.Signal[bool]
-	VoiceTranscribing      *ui.Signal[bool]
-	MicRMS                 *ui.Signal[float32]
-	StatusHint             *ui.Signal[string]
-	ActionHintLabel        *ui.Signal[string]
-	OnActionHint           func()
-	AINotConnected         *ui.Signal[bool] // Real question asked while only the offline practice provider exists.
-	OnConnectAI            func()
-	OnOpenPractice         func()
-	PlaceholderOverride    *ui.Signal[string]
-	ReplyParagraphs        *ui.Signal[[]string]
-	LastSubmittedText      *ui.Signal[string]
-	ExecMode               *ui.Signal[bool]
-	ApprovalTier           *ui.Signal[string]
-	LauncherConnected      *ui.Signal[bool]
-	ExecPermNeeded         *ui.Signal[string]
+	Lang                *ui.Signal[Language]
+	Theme               *ui.Signal[ThemeMode]
+	Draft               *ui.Signal[string]
+	ErrorText           *ui.Signal[string]
+	Mode                *ui.Signal[IslandSheetMode]
+	Busy                *ui.Signal[bool]
+	Listening           *ui.Signal[bool]
+	VoiceConnecting     *ui.Signal[bool]
+	VoiceTranscribing   *ui.Signal[bool]
+	MicRMS              *ui.Signal[float32]
+	StatusHint          *ui.Signal[string]
+	ActionHintLabel     *ui.Signal[string]
+	OnActionHint        func()
+	AINotConnected      *ui.Signal[bool]
+	OnConnectAI         func()
+	OnOpenPractice      func()
+	PlaceholderOverride *ui.Signal[string]
+	ReplyParagraphs     *ui.Signal[[]string]
+	LastSubmittedText   *ui.Signal[string]
+	ExecMode            *ui.Signal[bool]
+	ApprovalTier        *ui.Signal[string]
+	LauncherConnected   *ui.Signal[bool]
+	ExecPermNeeded      *ui.Signal[string]
+	// Opensky v0.9.9 11-state Bar + recovery card signals.
+	WorkingStageText       *ui.Signal[string]
+	RecordingActive        *ui.Signal[bool]
+	RecordingElapsedSec    *ui.Signal[int]
+	RecordingTotalSec      *ui.Signal[int]
+	PausedTakeover         *ui.Signal[bool]
+	WaitingForUser         *ui.Signal[bool]
+	MissedUtterance        *ui.Signal[bool]
+	NumbersActive          *ui.Signal[bool]
+	LearningSteps          *ui.Signal[int]
+	DoneNotice             *ui.Signal[string]
+	RecoveryCard           *ui.Signal[*OSRecoveryCard]
+	Hovered                *ui.Signal[bool]
+	ScrollMem              *control.ScrollMemory
 	QuickSettings          *QuickSettingsState
 	EscCtrl                *TwoStageEscController
 	OnSubmit               func(text string)
+	OnOpenskyCommand       func(cmd control.ParsedOpenskyCommand) (handled bool, feedback string)
+	OnCarryOn              func()
 	OnDraftNonEmpty        func()
 	OnStop                 func()
 	OnToggleMic            func()
@@ -88,7 +107,7 @@ type QuickInputState struct {
 	OnLocalCommand         func(LocalCommandAction) bool
 	OnDesiredSize          func(w, h int)
 	OnClose                func()
-	OnHideBar              func() // Optional: triggered only on EscActionHideBar so host keeps LiveBar hidden too.
+	OnHideBar              func()
 	OnContext              func(ctx *ui.Context)
 	focusInputFn           func()
 	lastNonSettings        IslandSheetMode
@@ -132,6 +151,18 @@ func NewQuickInputStateWithLang(langSig *ui.Signal[Language]) *QuickInputState {
 		ApprovalTier:        ui.NewSignal("relaxed_safe"),
 		LauncherConnected:   ui.NewSignal(false),
 		ExecPermNeeded:      ui.NewSignal(""),
+		WorkingStageText:    ui.NewSignal(""),
+		RecordingActive:     ui.NewSignal(false),
+		RecordingElapsedSec: ui.NewSignal(0),
+		RecordingTotalSec:   ui.NewSignal(10),
+		PausedTakeover:      ui.NewSignal(false),
+		WaitingForUser:      ui.NewSignal(false),
+		MissedUtterance:     ui.NewSignal(false),
+		NumbersActive:       ui.NewSignal(false),
+		LearningSteps:       ui.NewSignal(0),
+		DoneNotice:          ui.NewSignal(""),
+		RecoveryCard:        ui.NewSignal[*OSRecoveryCard](nil),
+		Hovered:             ui.NewSignal(false),
 		QuickSettings:       NewQuickSettingsStateWithLang(langSig),
 		EscCtrl:             NewTwoStageEscController(nil),
 		lastNonSettings:     IslandModePrompt,
@@ -201,14 +232,14 @@ func isWideCJKOrFullwidth(r rune) bool {
 
 func estimateIslandReplyDrawerHeight(paras []string) int {
 	const (
-		drawerPadH   = 22 // 10px top + 10px bottom + 2px border
-		safetyPadH   = 8  // Avoid spurious scrollbar from minor glyph width variance
-		lineHeightPx = 20
-		paraGapPx    = 8
-		latinUnits   = 44.0 // ~44 Latin chars or ~22 CJK runes per line at 14px
+		drawerPadH   = 24
+		safetyPadH   = 6
+		lineHeightPx = 21
+		paraGapPx    = 10
+		latinUnits   = 42.0
 	)
-	minDrawerH := islandSheetReplyMinH - islandSheetReplyChromeH
-	maxDrawerH := islandSheetReplyMaxDrawH
+	minDrawerH := 48
+	maxDrawerH := osReplyMaxHeight
 	if len(paras) == 0 {
 		return minDrawerH
 	}
@@ -246,26 +277,18 @@ func estimateIslandReplyDrawerHeight(paras []string) int {
 	return drawerH
 }
 
-// DesiredSize computes the tight non-clipping IslandSheet size anchored top-center flush with LiveBar.
-// Reads signals reactively so ui.Watch tracks mode, reply, hint, error, and settings page changes.
+// DesiredSize computes the exact tight Night-Blue Bar & Sheet size (320x42 Typing, 352px Sheet).
 func (st *QuickInputState) DesiredSize() (int, int) {
 	return st.desiredSize(true)
 }
 
-// DesiredSizePeek computes the same tight IslandSheet size using Peek() so non-reactive
-// window-sizing callers never emit untracked-signal diagnostics.
+// DesiredSizePeek computes the same size using Peek() so non-reactive callers stay warning-free.
 func (st *QuickInputState) DesiredSizePeek() (int, int) {
 	return st.desiredSize(false)
 }
 
 func (st *QuickInputState) showExecModeBadge(reactive bool) bool {
-	if buildflags.DisableControlledExecution || st == nil || st.LauncherConnected == nil {
-		return false
-	}
-	if reactive {
-		return st.LauncherConnected.Get()
-	}
-	return st.LauncherConnected.Peek()
+	return false // Opensky v0.9.9: zero resting execution-mode badge clutter on Bar chrome
 }
 
 func (st *QuickInputState) hasExecPermNeeded(reactive bool) bool {
@@ -280,8 +303,27 @@ func (st *QuickInputState) hasExecPermNeeded(reactive bool) bool {
 
 func (st *QuickInputState) desiredSize(reactive bool) (int, int) {
 	if st == nil {
-		return islandSheetCompactWidth, islandSheetBarHeight + islandSheetPadV
+		return osBarTypingWidth, osBarHeight
 	}
+	getBool := func(sig *ui.Signal[bool]) bool {
+		if sig == nil {
+			return false
+		}
+		if reactive {
+			return sig.Get()
+		}
+		return sig.Peek()
+	}
+	getStr := func(sig *ui.Signal[string]) string {
+		if sig == nil {
+			return ""
+		}
+		if reactive {
+			return strings.TrimSpace(sig.Get())
+		}
+		return strings.TrimSpace(sig.Peek())
+	}
+
 	mode := IslandModePrompt
 	if st.Mode != nil {
 		if reactive {
@@ -298,55 +340,32 @@ func (st *QuickInputState) desiredSize(reactive bool) (int, int) {
 			paras = st.ReplyParagraphs.Peek()
 		}
 	}
-	hasReply := len(paras) > 0
-	hasHint := false
-	if st.StatusHint != nil {
-		if reactive {
-			hasHint = strings.TrimSpace(st.StatusHint.Get()) != ""
-		} else {
-			hasHint = strings.TrimSpace(st.StatusHint.Peek()) != ""
-		}
-	}
-	hasActionHint := false
-	if st.ActionHintLabel != nil {
-		if reactive {
-			hasActionHint = strings.TrimSpace(st.ActionHintLabel.Get()) != ""
-		} else {
-			hasActionHint = strings.TrimSpace(st.ActionHintLabel.Peek()) != ""
-		}
-	}
-	hasErr := false
-	if st.ErrorText != nil {
-		if reactive {
-			hasErr = strings.TrimSpace(st.ErrorText.Get()) != ""
-		} else {
-			hasErr = strings.TrimSpace(st.ErrorText.Peek()) != ""
-		}
-	}
-	noAI := false
-	if st.AINotConnected != nil {
-		if reactive {
-			noAI = st.AINotConnected.Get()
-		} else {
-			noAI = st.AINotConnected.Peek()
-		}
-	}
-	showBadge := st.showExecModeBadge(reactive)
+	hasHint := getStr(st.StatusHint) != ""
+	hasActionHint := getStr(st.ActionHintLabel) != ""
+	hasErr := getStr(st.ErrorText) != ""
+	noAI := getBool(st.AINotConnected)
 	hasPermNeeded := st.hasExecPermNeeded(reactive)
 	showTopPermStrip := hasPermNeeded && mode != IslandModeSettings
 	showNoAICard := noAI && mode != IslandModeSettings
-
-	w := islandSheetCompactWidth
-	if showBadge {
-		w = islandSheetExecBadgeWidth
+	var rec *OSRecoveryCard
+	if st.RecoveryCard != nil {
+		if reactive {
+			rec = st.RecoveryCard.Get()
+		} else {
+			rec = st.RecoveryCard.Peek()
+		}
 	}
-	h := islandSheetBarHeight + islandSheetPadV
+	showRecovery := rec != nil && mode != IslandModeSettings
+
+	hasSheet := mode == IslandModeSettings || mode == IslandModeReply || showTopPermStrip || showNoAICard || showRecovery || hasHint || hasActionHint || hasErr
+	w := osBarTypingWidth
+	if hasSheet {
+		w = osSheetWidth
+	}
+	h := osBarHeight
 
 	switch mode {
 	case IslandModeSettings:
-		if w < islandSheetExpandedWidth {
-			w = islandSheetExpandedWidth
-		}
 		qsPage := QSRoot
 		showExecPermRows := runtime.GOOS == "darwin"
 		qsHasPermNeeded := false
@@ -361,68 +380,53 @@ func (st *QuickInputState) desiredSize(reactive bool) (int, int) {
 				}
 			}
 			if !buildflags.DisableControlledExecution && st.QuickSettings.ExecPermNeeded != nil {
-				var raw string
-				if reactive {
-					raw = st.QuickSettings.ExecPermNeeded.Get()
-				} else {
-					raw = st.QuickSettings.ExecPermNeeded.Peek()
-				}
-				qsHasPermNeeded = strings.TrimSpace(raw) != ""
+				qsHasPermNeeded = getStr(st.QuickSettings.ExecPermNeeded) != ""
 			}
 			if !buildflags.DisableControlledExecution && st.QuickSettings.ConfirmingFullAuto != nil {
-				if reactive {
-					qsConfirmingFullAuto = st.QuickSettings.ConfirmingFullAuto.Get()
-				} else {
-					qsConfirmingFullAuto = st.QuickSettings.ConfirmingFullAuto.Peek()
-				}
+				qsConfirmingFullAuto = getBool(st.QuickSettings.ConfirmingFullAuto)
 			}
 		}
-		h += islandSheetOuterGap + QuickSettingsDesiredHeightWithConfirm(qsPage, buildflags.DisableControlledExecution, showExecPermRows, qsHasPermNeeded, qsConfirmingFullAuto)
+		h = QuickSettingsDesiredHeightWithConfirm(qsPage, buildflags.DisableControlledExecution, showExecPermRows, qsHasPermNeeded, qsConfirmingFullAuto)
+		if qsPage == QSRoot {
+			h += osBarHeight // Root settings retains the top Bar row seamlessly inside the single sheet
+		}
 	case IslandModeReply:
-		if w < islandSheetExpandedWidth {
-			w = islandSheetExpandedWidth
-		}
-		h += islandSheetOuterGap + estimateIslandReplyDrawerHeight(paras)
-	default:
-		if hasReply && w < islandSheetExpandedWidth {
-			w = islandSheetExpandedWidth
-		}
+		h += estimateIslandReplyDrawerHeight(paras)
+	}
+	if showRecovery {
+		h += islandSheetRecoveryCardH
+	} else if showNoAICard {
+		h += islandSheetNoAICardH
 	}
 	if showTopPermStrip {
 		h += islandSheetPermStripH
 	}
 	if hasHint || hasActionHint {
-		h += 38
+		h += 42
 		if hasHint && hasActionHint {
-			h += 30
+			h += 32
 		}
 	}
 	if hasErr {
-		h += 34
-	}
-	if showNoAICard {
-		h += islandSheetNoAICardH
+		h += 36
 	}
 	return w, h
 }
 
-// QuickInputWindowOptions configures the frameless Spotlight-style Liquid Glass QuickInput / IslandSheet bar.
-// Note: Panel is false and DisableFocus is false so macOS/Windows delivers physical keyboard typing,
-// CJK IME composition, Cmd/Ctrl+V, and Return directly into QuickInput when summoned over another app;
-// OnSubmit yields focus immediately back to the target window (via non-focusable LiveBar) before acting.
-// Callers MUST apply applyNormalWindowProtection(win, hideFromShare, false) immediately after creation.
+// QuickInputWindowOptions configures the frameless focusable Night-Blue Bar / Sheet window.
+// Panel is false and DisableFocus is false so macOS/Windows delivers keyboard typing, CJK IME
+// composition, Cmd/Ctrl+V, and Return reliably.
 func QuickInputWindowOptions(state *QuickInputState) mygo.WindowOptions {
 	lang := LangZH
 	if state != nil && state.Lang != nil {
 		lang = state.Lang.Get()
 	}
-	title := copyFor(lang).InputTitle
-	w, h := 540, 108
-	if state != nil && (state.OnToggleMic != nil || (state.Mode != nil && state.Mode.Peek() != IslandModePrompt)) {
+	w, h := osBarTypingWidth, osBarHeight
+	if state != nil {
 		w, h = state.DesiredSizePeek()
 	}
 	return mygo.WindowOptions{
-		Title:          title,
+		Title:          copyFor(lang).InputTitle,
 		Width:          w,
 		Height:         h,
 		UseContentSize: true,
@@ -440,79 +444,171 @@ func QuickInputWindowOptions(state *QuickInputState) mygo.WindowOptions {
 	}
 }
 
-// IslandSheetWindowOptions configures the compact, pixel-flush focusable IslandSheet window.
+// IslandSheetWindowOptions configures the compact, pixel-flush focusable Night-Blue Bar & Sheet window.
 func IslandSheetWindowOptions(state *QuickInputState) mygo.WindowOptions {
-	opts := QuickInputWindowOptions(state)
-	if state != nil {
-		w, h := state.DesiredSizePeek()
-		opts.Width = w
-		opts.Height = h
-	}
-	return opts
+	return QuickInputWindowOptions(state)
 }
 
 var (
-	quickInputOuter = s.Of(
+	quickInputDrawerShell = s.Of(
 		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Padding(s.Pad(6, 8)),
-		s.Gap(6),
-		s.Background(s.Transparent),
-	)
-	quickInputGlassBar = s.Of(
-		s.Width(s.Fill),
-		s.Height(islandSheetBarHeight),
-		s.Padding(s.Pad(0, 6, 0, 12)),
-		s.Gap(8),
-		s.Align(s.Center),
-		s.Background(tokGlassSurface),
+		s.Background(osSurfaceTop),
 		s.BorderWidth(1),
-		s.BorderColor(tokGlassOuterRim),
-		s.Shadow(shadowFloating, shadowGlassRim),
+		s.BorderColor(osLine),
+		s.Shadow(osShadowSurface),
 	)
 	quickInputFieldStyle = s.Of(
 		s.Grow(1),
 		s.MinWidth(0),
-		s.Padding(s.Pad(4, 4)),
+		s.Padding(s.Pad(2, 0)),
 		s.Background(s.Transparent),
 		s.BorderWidth(0),
-		s.FontSize(14),
-		s.TextColor(tokInkPrimary),
-		s.PlaceholderColor(tokInkMuted),
-	)
-	quickInputDrawerShell = s.Of(
-		s.Width(s.Fill),
-		s.Background(tokGlassSurface),
-		s.BorderWidth(1),
-		s.BorderColor(tokGlassOuterRim),
-		s.Shadow(shadowFloating, shadowGlassRim),
+		s.FontSize(osFontLabel),
+		s.TextColor(osText),
+		s.PlaceholderColor(osText3),
 	)
 	quickInputErrPill = s.Of(
-		s.Padding(s.Pad(5, 12)),
-		s.Radius(10),
-		s.Background(tokStatusDangerBg),
+		s.Padding(s.Pad(6, 12)),
+		s.Radius(8),
+		s.Background(s.RGBA(0xff, 0x8d, 0x85, 0.14)),
 		s.BorderWidth(1),
-		s.BorderColor(s.LightDark(s.Hex("#FECACA"), s.RGBA(248, 113, 113, 0.35))),
-		s.FontSize(CaptionFontSize),
+		s.BorderColor(s.RGBA(0xff, 0x8d, 0x85, 0.35)),
+		s.FontSize(osFontCaption),
 		s.FontWeight(s.Medium),
-		s.TextColor(tokStatusDangerFg),
+		s.TextColor(osStop),
 	)
 )
 
-// RenderQuickInput builds the luminous pixel-flush Liquid Glass IslandSheet (prompt bar,
-// streaming reply drawer with stable keyed paragraphs, and inline 8-row Quick Settings drawer).
+// parseBoldSegments splits inline **bold** answer segments (bar-reply.jpg) safely.
+type osTextSegment struct {
+	text string
+	bold bool
+}
+
+func parseBoldSegments(line string) []osTextSegment {
+	var out []osTextSegment
+	rest := line
+	for len(rest) > 0 {
+		start := strings.Index(rest, "**")
+		if start < 0 {
+			out = append(out, osTextSegment{text: rest})
+			break
+		}
+		if start > 0 {
+			out = append(out, osTextSegment{text: rest[:start]})
+		}
+		after := rest[start+2:]
+		end := strings.Index(after, "**")
+		if end < 0 {
+			out = append(out, osTextSegment{text: rest[start:]})
+			break
+		}
+		if end > 0 {
+			out = append(out, osTextSegment{text: after[:end], bold: true})
+		}
+		rest = after[end+2:]
+	}
+	return out
+}
+
+func renderOSFormattedParagraph(text string) {
+	segs := parseBoldSegments(text)
+	if len(segs) <= 1 && (len(segs) == 0 || !segs[0].bold) {
+		ui.Text(text).Style(
+			s.Width(s.Fill),
+			s.FontSize(osFontLabel),
+			s.TextColor(osText),
+		)
+		return
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(0)).Children(func() {
+		for _, seg := range segs {
+			fw := s.Regular
+			if seg.bold {
+				fw = s.Bold
+			}
+			ui.Text(seg.text).Style(
+				s.FontSize(osFontLabel),
+				s.FontWeight(fw),
+				s.TextColor(osText),
+			)
+		}
+	})
+}
+
+func renderOSRecoveryCardView(rec *OSRecoveryCard, rad osRadiusSet) {
+	if rec == nil {
+		return
+	}
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(s.Pad(8, 16, 16, 16)),
+		s.Gap(10),
+	).Children(func() {
+		if strings.TrimSpace(rec.Title) != "" {
+			ui.Text(rec.Title).Style(
+				s.FontSize(osFontHeading),
+				s.FontWeight(s.Semibold),
+				s.TextColor(osText),
+			)
+		}
+		if strings.TrimSpace(rec.Body) != "" {
+			ui.Text(rec.Body).Style(
+				s.FontSize(osFontLabel),
+				s.TextColor(osText2),
+			)
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Padding(s.Pad(4, 0, 0, 0))).Children(func() {
+			if strings.TrimSpace(rec.SecondaryLabel) != "" {
+				ui.Row().Style(
+					s.Grow(1),
+					s.Height(36),
+					s.Radius(rad.Pill),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Background(osFill),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(osFillHover)),
+				).Label(rec.SecondaryLabel).OnClick(func() {
+					if rec.OnSecondary != nil {
+						rec.OnSecondary()
+					}
+				}).Children(func() {
+					ui.Text(rec.SecondaryLabel).Style(s.FontSize(osFontLabel), s.FontWeight(s.Semibold), s.TextColor(osText), s.NoWrap(true))
+				})
+			}
+			if strings.TrimSpace(rec.PrimaryLabel) != "" {
+				ui.Row().Style(
+					s.Grow(1),
+					s.Height(36),
+					s.Radius(rad.Pill),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Background(osPrimary),
+					s.Shadow(osShadowPrimary),
+					s.Cursor(s.CursorPointer),
+					s.Pressed(s.Scale(0.97)),
+				).Label(rec.PrimaryLabel).OnClick(func() {
+					if rec.OnPrimary != nil {
+						rec.OnPrimary()
+					}
+				}).Children(func() {
+					ui.Text(rec.PrimaryLabel).Style(s.FontSize(osFontLabel), s.FontWeight(s.Semibold), s.TextColor(osOnLight), s.NoWrap(true))
+				})
+			}
+		})
+	})
+}
+
+// RenderQuickInput builds the unified Opensky v0.9.9 Night-Blue single-object Bar & Sheet
+// (320x42 Typing, <=400x42 States, 352px Reply / 8-row Settings / Recovery cards).
 func RenderQuickInput(state *QuickInputState) {
 	ctx := ui.Current()
-	mode := ThemeLight
+	mode := ThemeDark
 	if state.Theme != nil {
 		mode = state.Theme.Peek()
 	}
 	applyGlacierTheme(ctx, mode, true)
-	if state.Theme != nil {
-		ui.Watch(func() ThemeMode { return state.Theme.Get() }, func(next, _ ThemeMode) {
-			applyGlacierTheme(ctx, next, true)
-		})
-	}
 	if state.OnContext != nil {
 		state.OnContext(ctx)
 	}
@@ -526,7 +622,7 @@ func RenderQuickInput(state *QuickInputState) {
 		}
 	})
 
-	// Typing in the unified bar immediately yields active voice listening and pending timers with zero extra clicks.
+	// Type-to-Takeover: typing any character during Listening immediately stops mic and keeps the first char.
 	ui.Watch(func() string {
 		if state.Draft == nil {
 			return ""
@@ -536,6 +632,9 @@ func RenderQuickInput(state *QuickInputState) {
 		if strings.TrimSpace(next) != "" && next != prev {
 			if state.OnDraftNonEmpty != nil {
 				state.OnDraftNonEmpty()
+			}
+			if state.MissedUtterance != nil && state.MissedUtterance.Peek() {
+				state.MissedUtterance.Set(false)
 			}
 			listeningNow := state.Listening != nil && state.Listening.Peek()
 			connectingNow := state.VoiceConnecting != nil && state.VoiceConnecting.Peek()
@@ -553,8 +652,8 @@ func RenderQuickInput(state *QuickInputState) {
 		}
 	})
 
-	rad := ActiveRadiusSpec()
-	barRadius := PlatformBarRadius()
+	rad := osActiveRadii()
+	barRad := osBarCornerRadius()
 
 	submit := func() {
 		raw := strings.TrimSpace(state.Draft.Get())
@@ -567,7 +666,53 @@ func RenderQuickInput(state *QuickInputState) {
 		if state.AINotConnected != nil {
 			state.AINotConnected.Set(false)
 		}
-		// 0ms deterministic M1-safe local command check before touching any cloud AI path.
+		if state.RecoveryCard != nil {
+			state.RecoveryCard.Set(nil)
+		}
+		if state.MissedUtterance != nil {
+			state.MissedUtterance.Set(false)
+		}
+		if state.DoneNotice != nil {
+			state.DoneNotice.Set("")
+		}
+
+		// 1. Zero-LLM Opensky v0.9.9 built-in command parser (incl. local Numbers NUM-3/NUM-4 & Workflows).
+		now := time.Now()
+		if parsed, ok := control.ParseOpenskyCommandForOS(raw, "typing", runtime.GOOS, now, state.ScrollMem); ok {
+			if state.OnOpenskyCommand != nil {
+				handled, feedback := state.OnOpenskyCommand(parsed)
+				if handled {
+					state.Draft.Set("")
+					if state.LastSubmittedText != nil {
+						state.LastSubmittedText.Set("")
+					}
+					if parsed.Op == "scroll" && (parsed.Arg == "up" || parsed.Arg == "down") {
+						state.ScrollMem = &control.ScrollMemory{Direction: parsed.Arg, At: now}
+					}
+					if strings.TrimSpace(feedback) != "" && state.StatusHint != nil {
+						state.StatusHint.Set(feedback)
+					}
+					return
+				}
+				// Always consume invalid number commands locally — NEVER leak to cloud LLM (NUM-4)!
+				if parsed.Op == "number_click" && parsed.InvalidNumber {
+					state.Draft.Set("")
+					if state.LastSubmittedText != nil {
+						state.LastSubmittedText.Set("")
+					}
+					if state.StatusHint != nil {
+						if strings.TrimSpace(feedback) != "" {
+							state.StatusHint.Set(feedback)
+						} else {
+							state.StatusHint.Set(v078For(state.Lang.Get()).NumberBadgesExpiredOrEmptyHint)
+						}
+					}
+					return
+				}
+			}
+		}
+
+		// 2. Existing M1-safe read-only local command check (LocalCmdOpenSandbox phrases removed per 2A).
 		if cmd, ok := MatchLocalCommand(raw); ok && state.OnLocalCommand != nil {
 			if state.OnLocalCommand(cmd) {
 				state.Draft.Set("")
@@ -579,18 +724,12 @@ func RenderQuickInput(state *QuickInputState) {
 				}
 				return
 			}
-			// Always consume matched local commands locally so rejected commands (e.g. "切换屏幕")
-			// are NEVER forwarded as raw prompts to the cloud AI.
 			hasErr := state.ErrorText != nil && strings.TrimSpace(state.ErrorText.Peek()) != ""
 			hasHint := state.StatusHint != nil && strings.TrimSpace(state.StatusHint.Peek()) != ""
 			if hasErr && state.StatusHint != nil {
 				state.StatusHint.Set("")
 			} else if !hasErr && !hasHint && state.StatusHint != nil {
-				lang := LangZH
-				if state.Lang != nil {
-					lang = state.Lang.Get()
-				}
-				state.StatusHint.Set(v078For(lang).LocalCommandUnavailableHint)
+				state.StatusHint.Set(v078For(state.Lang.Get()).LocalCommandUnavailableHint)
 			}
 			if state.LastSubmittedText != nil {
 				state.LastSubmittedText.Set("")
@@ -598,6 +737,7 @@ func RenderQuickInput(state *QuickInputState) {
 			state.Draft.Set("")
 			return
 		}
+
 		if state.StatusHint != nil {
 			state.StatusHint.Set("")
 		}
@@ -615,6 +755,7 @@ func RenderQuickInput(state *QuickInputState) {
 			state.OnSubmit(raw)
 		}
 	}
+
 	closeWin := func() {
 		if state.StatusHint != nil {
 			state.StatusHint.Set("")
@@ -628,10 +769,15 @@ func RenderQuickInput(state *QuickInputState) {
 		if state.AINotConnected != nil {
 			state.AINotConnected.Set(false)
 		}
+		if state.RecoveryCard != nil {
+			state.RecoveryCard.Set(nil)
+		}
 		if state.OnClose != nil {
 			state.OnClose()
 		}
 	}
+
+	// 2-stage Esc: 1st Esc stops everything (mic/task/drawer); 2nd Esc within 1s hides Bar.
 	handleEscape := func() {
 		busy := state.Busy != nil && state.Busy.Get()
 		listening := (state.Listening != nil && state.Listening.Peek()) || (state.VoiceConnecting != nil && state.VoiceConnecting.Peek())
@@ -647,6 +793,10 @@ func RenderQuickInput(state *QuickInputState) {
 			}
 			if state.MicRMS != nil {
 				state.MicRMS.Set(0)
+			}
+			// Arm Esc controller so a 2nd Esc within 1s hides the Bar.
+			if state.EscCtrl != nil {
+				_ = state.EscCtrl.HandleEsc(false, true)
 			}
 			return
 		}
@@ -689,6 +839,7 @@ func RenderQuickInput(state *QuickInputState) {
 			closeWin()
 		}
 	}
+
 	toggleSettings := func() {
 		if state.Mode == nil {
 			return
@@ -709,6 +860,9 @@ func RenderQuickInput(state *QuickInputState) {
 		if state.AINotConnected != nil {
 			state.AINotConnected.Set(false)
 		}
+		if state.RecoveryCard != nil {
+			state.RecoveryCard.Set(nil)
+		}
 		if state.QuickSettings != nil && state.QuickSettings.Page != nil {
 			state.QuickSettings.Page.Set(QSRoot)
 		}
@@ -727,17 +881,30 @@ func RenderQuickInput(state *QuickInputState) {
 	isListeningFn := func() bool {
 		return (state.Listening != nil && state.Listening.Get()) || isVoiceConnectingFn()
 	}
+	isRecFn := func() bool {
+		return state.RecordingActive != nil && state.RecordingActive.Get()
+	}
+	isPausedFn := func() bool {
+		return state.PausedTakeover != nil && state.PausedTakeover.Get()
+	}
+	isWaitingFn := func() bool {
+		return state.WaitingForUser != nil && state.WaitingForUser.Get()
+	}
+	isLearningFn := func() bool {
+		return state.LearningSteps != nil && state.LearningSteps.Get() > 0
+	}
 	hasDraftFn := func() bool {
 		return strings.TrimSpace(state.Draft.Get()) != ""
+	}
+	showStopCircleFn := func() bool {
+		return isBusyFn() || isListeningFn() || isRecFn() || isWaitingFn() || isLearningFn()
 	}
 	actionSlotLabelFn := func() string {
 		c := copyFor(state.Lang.Get())
 		switch {
-		case isBusyFn():
-			return c.Stop
-		case hasDraftFn():
+		case hasDraftFn() && !isBusyFn():
 			return c.Submit
-		case isListeningFn():
+		case showStopCircleFn():
 			return c.Stop
 		case state.OnToggleMic != nil:
 			return c.PTTIdle
@@ -747,15 +914,15 @@ func RenderQuickInput(state *QuickInputState) {
 	}
 	actionSlotClick := func() {
 		switch {
-		case isBusyFn():
+		case hasDraftFn() && !isBusyFn():
+			submit()
+		case isBusyFn() || isRecFn() || isWaitingFn() || isLearningFn():
 			if state.LastSubmittedText != nil {
 				state.LastSubmittedText.Set("")
 			}
 			if state.OnStop != nil {
 				state.OnStop()
 			}
-		case hasDraftFn():
-			submit()
 		case isVoiceConnectingFn() && state.OnCancelMic != nil:
 			state.OnCancelMic()
 			if state.VoiceConnecting != nil {
@@ -776,21 +943,31 @@ func RenderQuickInput(state *QuickInputState) {
 			}
 		}
 		lang := state.Lang.Get()
+		oc := osCopyFor(lang)
 		if isVoiceConnectingFn() {
 			return v0711Label(lang, "voice_preparing")
 		}
 		if isVoiceTranscribingFn() {
 			return v0711Label(lang, "voice_transcribing")
 		}
+		if state.NumbersActive != nil && state.NumbersActive.Get() {
+			return oc.NumbersPrompt
+		}
+		if state.MissedUtterance != nil && state.MissedUtterance.Get() {
+			return oc.MissedTryAgain
+		}
 		if state.ReplyParagraphs != nil && len(state.ReplyParagraphs.Get()) > 0 {
-			return v070For(lang).IslandFollowUpPH
+			return oc.FollowUpPlaceholder
 		}
-		if state.ExecMode != nil && state.ExecMode.Get() {
-			return v078For(lang).QuickInputExecPlaceholder
-		}
-		return copyFor(lang).InputHint
+		return oc.AskPlaceholder
 	}
 	gearLabelFn := func() string {
+		if state.Mode != nil {
+			m := state.Mode.Get()
+			if m == IslandModeSettings || m == IslandModeReply {
+				return osCopyFor(state.Lang.Get()).Close
+			}
+		}
 		return v070For(state.Lang.Get()).IslandGearLabel
 	}
 	replyItemsFn := func() []replyParagraphItem {
@@ -808,10 +985,8 @@ func RenderQuickInput(state *QuickInputState) {
 		return out
 	}
 
-	// Register window-wide Escape and prompt-mode Enter handling so two-stage Esc and Return submission
-	// work reliably on non-activating Panel windows even after clicking icons or reopening the sheet.
 	promptEnterSubmit := func() {
-		if state.Mode == nil || state.Mode.Peek() == IslandModePrompt {
+		if state.Mode == nil || state.Mode.Peek() == IslandModePrompt || state.Mode.Peek() == IslandModeReply {
 			submit()
 		}
 	}
@@ -820,146 +995,266 @@ func RenderQuickInput(state *QuickInputState) {
 	ui.Shortcut(ui.Cmd, ui.KeyEnter, promptEnterSubmit)
 	ui.Shortcut(ui.Ctrl, ui.KeyEnter, promptEnterSubmit)
 
-	ui.Column().Style(quickInputOuter).Children(func() {
-		// Top bar: persistent across mode changes so Draft and CJK IME state stay untouched.
-		ui.Row().Style(quickInputGlassBar, s.Radius(barRadius)).Material(glacierIslandMaterial(true)).Children(func() {
-			ui.Icon(iconSparkles).Style(s.Width(16), s.Height(16), s.TextColor(tokAccent), s.NoShrink(true))
-			ui.Show(func() bool { return state.showExecModeBadge(true) }, func() {
-				renderExecModePillBadge(state.Lang, state.ExecMode, state.ApprovalTier, state.OnQuickToggleExec)
-			})
-			ui.Show(func() bool {
-				return state.Listening != nil && state.Listening.Get() && !isVoiceConnectingFn()
-			}, func() {
-				RenderVoiceWaveWithRMS(
-					func() bool { return state.Listening != nil && state.Listening.Get() && !isVoiceConnectingFn() },
-					func() float32 {
-						if state.MicRMS == nil {
+	gearFocused := ui.NewSignal(false)
+
+	// Single-object seamless Night-Blue shell enclosing top Bar + optional attached Sheet.
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Radius(barRad),
+		s.Overflow(s.Clip),
+		s.Shadow(osShadowSurface),
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		osPaintNightBlueSurface(p, r, barRad, false)
+	}).OnHover(func(in bool) {
+		if state.Hovered != nil {
+			state.Hovered.Set(in)
+		}
+	}).Children(func() {
+		// Hide top Bar row on nested Settings subpages (which draw their own "< Title ×" header).
+		ui.Show(func() bool {
+			if state.Mode != nil && state.Mode.Get() == IslandModeSettings && state.QuickSettings != nil && state.QuickSettings.Page != nil {
+				return state.QuickSettings.Page.Get() == QSRoot
+			}
+			return true
+		}, func() {
+			ui.Row().Style(
+				s.Width(s.Fill),
+				s.Height(osBarHeight),
+				s.Padding(s.Pad(0, 6, 0, 7)),
+				s.Gap(9),
+				s.Align(s.Center),
+			).Children(func() {
+				// 28x28 rounded blue mountain-arrow badge.
+				ui.Box().Style(
+					s.Width(osLogoBadgeSize),
+					s.Height(osLogoBadgeSize),
+					s.NoShrink(true),
+				).Draw(func(p *ui.Painter, r ui.Rect) {
+					osPaintMountainLogoBadge(p, r, rad.Control)
+				})
+
+				// Flexible middle slot: TextInput stays mounted for CJK IME continuity;
+				// Listening shows 3-ridge real-RMS mountain waveform; Working shows sanitized stage ONLY (BAR-2).
+				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(30), s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Show(func() bool {
+						return isRecFn()
+					}, func() {
+						oc := osCopyFor(state.Lang.Get())
+						el := 0
+						tot := 10
+						if state.RecordingElapsedSec != nil {
+							el = state.RecordingElapsedSec.Get()
+						}
+						if state.RecordingTotalSec != nil && state.RecordingTotalSec.Get() > 0 {
+							tot = state.RecordingTotalSec.Get()
+						}
+						ui.Box().Style(s.Width(10), s.Height(10), s.Radius(5), s.Background(osStop), s.NoShrink(true))
+						ui.Text(func() string {
+							return formatRecordingClock(el, tot) + " / " + formatRecordingClock(tot, tot)
+						}).Style(s.FontSize(osFontLabel), s.FontWeight(s.Medium), s.TextColor(osText), s.NoWrap(true))
+						_ = oc
+					})
+					ui.Show(func() bool {
+						return !isRecFn() && isPausedFn()
+					}, func() {
+						ui.Text(func() string { return osCopyFor(state.Lang.Get()).PausedTookOver }).Style(
+							s.FontSize(osFontLabel), s.FontWeight(s.Medium), s.TextColor(osText), s.NoWrap(true),
+						)
+					})
+					ui.Show(func() bool {
+						return !isRecFn() && !isPausedFn() && isListeningFn() && !isVoiceConnectingFn() && !hasDraftFn()
+					}, func() {
+						RenderMountainWave(
+							osWaveListenW,
+							osWaveListenH,
+							func() bool { return isListeningFn() && !isVoiceConnectingFn() },
+							func() float32 {
+								if state.MicRMS == nil {
+									return 0
+								}
+								return state.MicRMS.Get()
+							},
+							nil,
+						)
+					})
+					ui.Show(func() bool {
+						return !isRecFn() && !isPausedFn() && !isListeningFn() && isBusyFn()
+					}, func() {
+						// BAR-2: sanitized stage text ONLY (never echoing user's typed text/secrets).
+						stageFn := func() string {
+							if state.WorkingStageText != nil {
+								if st := strings.TrimSpace(state.WorkingStageText.Get()); st != "" {
+									return st
+								}
+							}
+							return v078For(state.Lang.Get()).ThinkingLiveBarStage
+						}
+						ui.Text(stageFn).Style(s.FontSize(osFontLabel), s.FontWeight(s.Medium), s.TextColor(osText), s.Grow(1), s.MinWidth(0), s.NoWrap(true), s.MaxLines(1))
+						ui.Box().Style(s.Width(18), s.Height(18), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+							osPaintSpinner(p, r, false)
+						})
+					})
+
+					// Persistent TextInput (zero unmount on mode switches -> CJK IME & Draft stay alive).
+					promptIn := ui.TextInput(state.Draft).Placeholder(placeholderFn).OnSubmit(submit).Style(quickInputFieldStyle).AutoFocus()
+					state.focusInputFn = func() {
+						promptIn.Focus()
+					}
+
+					// Settings gear (or × Close when Settings/Reply sheet is open) strictly INSIDE the Grow(1) slot (BAR-1 zero Mic shift).
+					ui.Box().Style(
+						s.Width(26),
+						s.Height(26),
+						s.Radius(13),
+						s.NoShrink(true),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(osFillHover)),
+					).Label(gearLabelFn).OnFocus(func(focused bool) {
+						gearFocused.Set(focused)
+					}).OnClick(func() {
+						if state.Mode != nil && state.Mode.Get() == IslandModeReply {
+							if state.ReplyParagraphs != nil {
+								state.ReplyParagraphs.Set(nil)
+							}
+							state.Mode.Set(IslandModePrompt)
+							closeWin()
+							return
+						}
+						toggleSettings()
+					}).Children(func() {
+						ui.Dynamic(func() {
+							modeNow := IslandModePrompt
+							if state.Mode != nil {
+								modeNow = state.Mode.Get()
+							}
+							if modeNow == IslandModeSettings || modeNow == IslandModeReply {
+								ui.Icon(osSVGClose).Style(s.Width(14), s.Height(14), s.TextColor(osText2))
+								return
+							}
+							op := float32(0.75)
+							if (state.Hovered != nil && state.Hovered.Get()) || gearFocused.Get() {
+								op = 1
+							}
+							ui.Icon(osSVGSlidersGear).Style(s.Width(14), s.Height(14), s.TextColor(osText2), s.Opacity(op))
+						})
+					})
+				})
+
+				// Fixed right-hand 30x30 circular action slot (Mic / Send ↑ / White Stop ■ / Carry on pill).
+				ui.Dynamic(func() {
+					if isPausedFn() {
+						carryLbl := osCopyFor(state.Lang.Get()).CarryOn
+						ui.Row().Style(
+							s.Height(osActionBtnSize),
+							s.Padding(s.Pad(0, 12)),
+							s.Radius(rad.Pill),
+							s.NoShrink(true),
+							s.Align(s.Center),
+							s.Justify(s.Center),
+							s.Background(osPrimary),
+							s.Shadow(osShadowPrimary),
+							s.Cursor(s.CursorPointer),
+						).Label(carryLbl).OnClick(func() {
+							if state.OnCarryOn != nil {
+								state.OnCarryOn()
+							}
+						}).Children(func() {
+							ui.Text(carryLbl).Style(s.FontSize(osFontLabel), s.FontWeight(s.Semibold), s.TextColor(osOnLight), s.NoWrap(true))
+						})
+						return
+					}
+					var actionEl ui.Element
+					actionEl = ui.Box().Style(
+						s.Width(osActionBtnSize),
+						s.Height(osActionBtnSize),
+						s.Radius(15),
+						s.NoShrink(true),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.Shadow(osShadowPrimary),
+						s.Cursor(s.CursorPointer),
+						s.Pressed(s.Scale(0.96)),
+					).Draw(func(p *ui.Painter, r ui.Rect) {
+						if p == nil || r.Empty() {
+							return
+						}
+						radC := r.H * 0.5
+						if showStopCircleFn() || hasDraftFn() {
+							p.Fill(r, osPrimary, radC)
+							return
+						}
+						p.Fill(r, osSky, radC)
+					}).Label(actionSlotLabelFn).OnClick(actionSlotClick).Children(func() {
+						ui.Dynamic(func() {
+							switch {
+							case hasDraftFn() && !isBusyFn():
+								ui.Icon(osSVGArrowUp).Style(s.Width(15), s.Height(15), s.TextColor(osOnLight))
+							case showStopCircleFn():
+								ui.Icon(osSVGStopSquare).Style(s.Width(12), s.Height(12), s.TextColor(osOnLight))
+							case state.OnToggleMic != nil:
+								ui.Icon(osSVGMic).Style(s.Width(14), s.Height(14), s.TextColor(osText))
+							default:
+								ui.Icon(osSVGArrowUp).Style(s.Width(15), s.Height(15), s.TextColor(osText))
+							}
+						})
+					})
+					ui.Watch(func() uint8 {
+						switch {
+						case isBusyFn():
+							return 3
+						case hasDraftFn():
+							return 2
+						case showStopCircleFn():
+							return 1
+						default:
 							return 0
 						}
-						return state.MicRMS.Get()
-					},
-					nil,
-				)
-			})
-			promptIn := ui.TextInput(state.Draft).Placeholder(placeholderFn).OnSubmit(submit).Style(quickInputFieldStyle).AutoFocus()
-			state.focusInputFn = func() {
-				promptIn.Focus()
-			}
-
-			// Inline Quick Settings gear button.
-			ui.Box().Style(
-				s.Width(28),
-				s.Height(28),
-				s.Radius(999),
-				s.NoShrink(true),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-				s.Background(func() s.Color {
-					if state.Mode != nil && state.Mode.Get() == IslandModeSettings {
-						return tokAccentSoft
-					}
-					return s.Transparent
-				}),
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(tokSurfaceHover)),
-			).Label(gearLabelFn).OnClick(toggleSettings).Children(func() {
-				ui.Icon(qsGearIconSVG).Style(
-					s.Width(15),
-					s.Height(15),
-					s.TextColor(func() s.Color {
-						if state.Mode != nil && state.Mode.Get() == IslandModeSettings {
-							return tokAccent
-						}
-						return tokInkSecondary
-					}),
-				)
-			})
-
-			// Fixed right-hand 32×32 circular action slot:
-			// Busy -> White Stop ■; non-empty Draft -> White Send ↑;
-			// empty + OnToggleMic != nil -> Blue Mic; empty + legacy -> Submit (no-op).
-			var actionEl ui.Element
-			actionEl = ui.Box().Style(
-				s.Width(32),
-				s.Height(32),
-				s.Radius(999),
-				s.NoShrink(true),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-				s.Shadow(shadowPrimaryBtn),
-				s.Cursor(s.CursorPointer),
-				s.Pressed(s.Scale(0.95)),
-			).Draw(func(p *ui.Painter, r ui.Rect) {
-				if p == nil || r.Empty() {
-					return
-				}
-				radCircle := r.H * 0.5
-				busyPeek := state.Busy != nil && state.Busy.Peek()
-				listenPeek := (state.Listening != nil && state.Listening.Peek()) || (state.VoiceConnecting != nil && state.VoiceConnecting.Peek())
-				draftPeek := strings.TrimSpace(state.Draft.Peek()) != ""
-				if busyPeek || draftPeek {
-					p.Fill(r, s.Hex("#FFFFFF"), radCircle)
-					p.Border(r, s.RGBA(14, 26, 51, 0.14), 1, radCircle)
-					return
-				}
-				if listenPeek {
-					p.Fill(r, s.Hex("#FFFFFF"), radCircle)
-					p.Border(r, tokAccent, 1.5, radCircle)
-					return
-				}
-				p.FillGradient(r, *gradPrimaryPill, radCircle)
-				p.Border(r, s.RGBA(255, 255, 255, 0.25), 1, radCircle)
-			}).Label(actionSlotLabelFn).OnClick(actionSlotClick).Children(func() {
-				ui.Dynamic(func() {
-					switch {
-					case isBusyFn():
-						ui.Icon(iconStop).Style(s.Width(11), s.Height(11), s.TextColor(s.Hex("#0E1A33")))
-					case hasDraftFn():
-						ui.Icon(iconIslandArrowUp).Style(s.Width(15), s.Height(15), s.TextColor(s.Hex("#0E1A33")))
-					case isListeningFn():
-						ui.Icon(iconStop).Style(s.Width(11), s.Height(11), s.TextColor(tokAccent))
-					case state.OnToggleMic != nil:
-						ui.Icon(iconMic).Style(s.Width(14), s.Height(14), s.TextColor(s.Hex("#FFFFFF")))
-					default:
-						ui.Icon(iconCornerEnter).Style(s.Width(14), s.Height(14), s.TextColor(s.Hex("#FFFFFF")))
-					}
+					}, func(_, _ uint8) {
+						actionEl.Repaint()
+					})
 				})
-			})
-			ui.Watch(func() uint8 {
-				switch {
-				case isBusyFn():
-					return 3
-				case hasDraftFn():
-					return 2
-				case isListeningFn():
-					return 1
-				default:
-					return 0
-				}
-			}, func(_, _ uint8) {
-				actionEl.Repaint()
-			})
-
-			ui.Box().Style(
-				s.Width(28),
-				s.Height(28),
-				s.Radius(999),
-				s.NoShrink(true),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-				s.Background(s.Transparent),
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(tokSurfaceHover)),
-				s.Pressed(s.Scale(0.95)),
-			).Label(func() string {
-				return copyFor(state.Lang.Get()).Cancel
-			}).OnClick(closeWin).Children(func() {
-				ui.Icon(iconX).Style(s.Width(13), s.Height(13), s.TextColor(tokInkSecondary))
 			})
 		})
 
-		// Compact actionable macOS execution permission strip below prompt bar (hidden on MAS builds
-		// and suppressed while IslandModeSettings is open because QSSafety renders it inside the drawer).
+		// Plain-language Recovery card (off-key.jpg / off-offline.jpg) preserving LastSubmittedText.
+		ui.Dynamic(func() {
+			if state.Mode != nil && state.Mode.Get() == IslandModeSettings {
+				return
+			}
+			if state.RecoveryCard != nil {
+				if rec := state.RecoveryCard.Get(); rec != nil {
+					renderOSRecoveryCardView(rec, rad)
+					return
+				}
+			}
+			if state.AINotConnected != nil && state.AINotConnected.Get() {
+				lang := state.Lang.Get()
+				oc := osCopyFor(lang)
+				v := v070For(lang)
+				renderOSRecoveryCardView(&OSRecoveryCard{
+					Kind:           OSRecoveryNone,
+					Title:          v.QSAINotSetUp,
+					Body:           v.QSAISwitchNote,
+					SecondaryLabel: oc.NotNow,
+					PrimaryLabel:   v.QSAIConfigureKeyBtn,
+					OnSecondary: func() {
+						state.AINotConnected.Set(false)
+					},
+					OnPrimary: func() {
+						if state.OnConnectAI != nil {
+							state.OnConnectAI()
+							return
+						}
+						toggleSettings()
+					},
+				}, rad)
+			}
+		})
+
+		// Execution permission strip (direct builds only, suppressed inside Settings).
 		ui.Dynamic(func() {
 			if !state.hasExecPermNeeded(true) {
 				return
@@ -969,41 +1264,15 @@ func RenderQuickInput(state *QuickInputState) {
 			}
 			target := normalizeExecPermTarget(state.ExecPermNeeded.Get())
 			lang := state.Lang.Get()
-			ui.Column().Style(
-				quickInputDrawerShell,
-				s.Radius(rad.Card),
-				s.Padding(s.Pad(8, 10)),
-				s.Gap(6),
-			).Material(glacierGlassMaterial(false)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-					ui.Icon(iconShield).Style(s.Width(13), s.Height(13), s.TextColor(tokStatusWarnFg), s.NoShrink(true))
-					ui.Text(execPermNeededDesc(lang, target)).Style(
-						s.FontSize(CaptionFontSize),
-						s.TextColor(tokInkPrimary),
-						s.Grow(1),
-						s.MinWidth(0),
-						s.MaxLines(2),
-					)
-					ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tokSurfaceHover))).Label(v076For(lang).PermNeededBannerTitle + " · " + copyFor(lang).Cancel).OnClick(func() {
-						if state.OnDismissExecPerm != nil {
-							state.OnDismissExecPerm()
-							return
-						}
-						if state.ExecPermNeeded != nil {
-							state.ExecPermNeeded.Set("")
-						}
-					}).Children(func() {
-						ui.Icon(iconX).Style(s.Width(12), s.Height(12), s.TextColor(tokInkMuted))
-					})
-				})
-				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-					renderExecPermButtons(lang, target, rad, true, state.OnOpenExecPermSettings, state.OnRetryEnableExec)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(8, 16, 12, 16)), s.Gap(8)).Children(func() {
+				ui.Text(execPermNeededDesc(lang, target)).Style(s.FontSize(osFontCaption), s.TextColor(osWarn))
+				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+					renderExecPermButtons(lang, target, ActiveRadiusSpec(), true, state.OnOpenExecPermSettings, state.OnRetryEnableExec)
 				})
 			})
 		})
 
-		// Cohesive frosted status hint card (e.g. local command confirmation, two-stage Esc prompt,
-		// task completion notice, or 1-click inline local voice fallback).
+		// Status hint banner (e.g., local command confirmation, 2-stage Esc, or 1-click local voice setup).
 		ui.Dynamic(func() {
 			var hint, actLbl string
 			if state.StatusHint != nil {
@@ -1015,44 +1284,28 @@ func RenderQuickInput(state *QuickInputState) {
 			if hint == "" && actLbl == "" {
 				return
 			}
-			ui.Row().Style(
-				quickInputDrawerShell,
-				s.Radius(rad.Card),
-				s.Padding(s.Pad(8, 10)),
-				s.Gap(8),
-				s.Align(s.Center),
-				s.Wrap(true),
-			).Material(glacierGlassMaterial(false)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(6, 16, 12, 16)), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 				if hint != "" {
-					ui.Text(hint).Style(
-						s.FontSize(CaptionFontSize),
-						s.FontWeight(s.Medium),
-						s.TextColor(tokInkPrimary),
-						s.Grow(1),
-						s.MinWidth(0),
-					)
+					ui.Text(hint).Style(s.FontSize(osFontCaption), s.TextColor(osText2), s.Grow(1), s.MinWidth(0))
 				}
 				if actLbl != "" {
-					ui.Row().Style(stylePrimaryPillBtn, s.Padding(s.Pad(5, 10)), s.NoShrink(true)).Label(actLbl).OnClick(func() {
+					ui.Row().Style(
+						s.Height(30),
+						s.Padding(s.Pad(0, 12)),
+						s.Radius(rad.Pill),
+						s.Background(osPrimary),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.Cursor(s.CursorPointer),
+					).Label(actLbl).OnClick(func() {
 						if state.OnActionHint != nil {
 							state.OnActionHint()
 						}
 					}).Children(func() {
-						ui.Text(actLbl).Style(s.FontSize(CaptionFontSize), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
+						ui.Text(actLbl).Style(s.FontSize(osFontCaption), s.FontWeight(s.Semibold), s.TextColor(osOnLight), s.NoWrap(true))
 					})
 				}
 			})
-		})
-
-		// "No AI connected" card with the two ways forward, instead of a canned practice reply.
-		// Suppressed while IslandModeSettings drawer is open so drawers never double-stack.
-		ui.Dynamic(func() {
-			if state.Mode != nil && state.Mode.Get() == IslandModeSettings {
-				return
-			}
-			if state.AINotConnected != nil && state.AINotConnected.Get() {
-				renderAINotConnectedCard(state, rad)
-			}
 		})
 
 		// Inline error feedback pill.
@@ -1061,13 +1314,13 @@ func RenderQuickInput(state *QuickInputState) {
 				return
 			}
 			if msg := strings.TrimSpace(state.ErrorText.Get()); msg != "" {
-				ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(0, 4))).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(4, 16, 12, 16))).Children(func() {
 					ui.Text(msg).Style(quickInputErrPill)
 				})
 			}
 		})
 
-		// Expandable drawer below prompt bar (Reply OR 8-row Quick Settings).
+		// Expandable Sheet Body: Reply (<=262px scrollable, bolded key answer) OR 8-row Night-Blue Settings.
 		ui.Dynamic(func() {
 			if state.Mode == nil {
 				return
@@ -1075,21 +1328,16 @@ func RenderQuickInput(state *QuickInputState) {
 			switch state.Mode.Get() {
 			case IslandModeReply:
 				ui.Column().Style(
-					quickInputDrawerShell,
-					s.Radius(rad.Card),
-					s.Padding(s.Pad(10, 12)),
-					s.MaxHeight(islandSheetReplyMaxDrawH),
-				).Material(glacierGlassMaterial(false)).Children(func() {
-					ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(islandSheetReplyMaxDrawH-22)).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					s.Width(s.Fill),
+					s.Padding(s.Pad(4, 16, 16, 16)),
+					s.MaxHeight(osReplyMaxHeight),
+				).Children(func() {
+					ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(osReplyMaxHeight-20)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 							ui.For(replyItemsFn, func(it replyParagraphItem) int {
 								return it.Index
 							}, func(it replyParagraphItem) {
-								ui.Text(it.Text).Style(
-									s.Width(s.Fill),
-									s.FontSize(14),
-									s.TextColor(tokInkPrimary),
-								)
+								renderOSFormattedParagraph(it.Text)
 							})
 						})
 					})
@@ -1098,14 +1346,7 @@ func RenderQuickInput(state *QuickInputState) {
 				if state.QuickSettings == nil {
 					return
 				}
-				ui.Column().Style(
-					quickInputDrawerShell,
-					s.Radius(rad.Card),
-					s.Padding(s.Pad(6, 4)),
-					s.Grow(1),
-					s.MinHeight(0),
-					s.Overflow(s.Clip),
-				).Material(glacierGlassMaterial(false)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 					RenderQuickSettings(state.QuickSettings)
 				})
 			}

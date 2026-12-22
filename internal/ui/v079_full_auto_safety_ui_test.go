@@ -62,101 +62,59 @@ func TestV079_QSRootShowsFourSafetyModesOnFirstScreen(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
-	v76 := v076For(LangZH)
-	v78 := v078For(LangZH)
-	for _, want := range []string{v78.ModeBadgeFullAuto, v76.ModeBadgeAuto, v76.ModeBadgeApproval, v76.ModeBadgeReadOnly, v78.SafetySummaryAuto} {
-		if !tt.HasText(want) {
-			t.Fatalf("QSRoot first screen missing %q; texts=%v", want, tt.Texts())
-		}
+	ocZH := osCopyFor(LangZH)
+	if !tt.HasText(ocZH.RowAskBefore) || !tt.HasText(ocZH.AskSummaryMatters) {
+		t.Fatalf("QSRoot missing Ask before row/summary; texts=%v", tt.Texts())
 	}
 	if qi.QuickSettings.Page.Get() != QSRoot {
 		t.Fatalf("expected to stay on QSRoot, got page=%v", qi.QuickSettings.Page.Get())
 	}
 
-	// Clicking AI Auto / Approval / Read-Only applies immediately in 1 click.
-	if err := tt.Click(v76.ModeBadgeApproval); err != nil {
-		t.Fatalf("click Approval on QSRoot: %v", err)
+	// Open Ask before subpage (settings-ask.jpg) and verify exact 3 radio options.
+	if err := tt.Click(ocZH.RowAskBefore); err != nil {
+		t.Fatalf("click Ask before row: %v", err)
 	}
 	tt.Frame()
-	if len(calls) != 1 || calls[0].mode != config.ExecutionModeApproval || calls[0].tier != config.ApprovalPolicyStandard {
-		t.Fatalf("Approval 1-click unexpected calls=%v", calls)
+	if qi.QuickSettings.Page.Get() != QSSafety {
+		t.Fatalf("expected QSSafety after clicking Ask before, got %v", qi.QuickSettings.Page.Get())
 	}
-	if err := tt.Click(v76.ModeBadgeReadOnly); err != nil {
-		t.Fatalf("click Read-Only on QSRoot: %v", err)
-	}
-	tt.Frame()
-	if len(calls) != 2 || calls[1].mode != config.ExecutionModeReadOnly {
-		t.Fatalf("Read-Only 1-click unexpected calls=%v", calls)
-	}
-	if err := tt.Click(v76.ModeBadgeAuto); err != nil {
-		t.Fatalf("click AI Auto on QSRoot: %v", err)
-	}
-	tt.Frame()
-	if len(calls) != 3 || calls[2].mode != config.ExecutionModeAuto || calls[2].tier != config.ApprovalPolicyRelaxedSafe {
-		t.Fatalf("AI Auto 1-click unexpected calls=%v", calls)
+	for _, want := range []string{ocZH.AskMattersTitle, ocZH.Suggested, ocZH.AskEveryTitle, ocZH.AskNeverTitle, ocZH.AskAlwaysStopHint} {
+		if !tt.HasText(want) {
+			t.Fatalf("QSSafety ZH missing %q; texts=%v", want, tt.Texts())
+		}
 	}
 
-	// Clicking Full Auto MUST NOT apply immediately; it opens inline confirmation & grows height.
-	if err := tt.Click(v78.ModeBadgeFullAuto); err != nil {
-		t.Fatalf("click Full Auto pill on QSRoot: %v", err)
+	// Select Every click and keystroke -> ApprovalPolicyStrict.
+	if err := tt.Click(ocZH.AskEveryTitle); err != nil {
+		t.Fatalf("click AskEveryTitle: %v", err)
 	}
 	tt.Frame()
-	if len(calls) != 3 {
-		t.Fatalf("clicking Full Auto must require confirmation before applying; calls=%v", calls)
-	}
-	if !qi.QuickSettings.ConfirmingFullAuto.Get() {
-		t.Fatal("expected ConfirmingFullAuto=true after clicking Full Auto pill")
-	}
-	_, confirmH := qi.DesiredSize()
-	if confirmH <= h {
-		t.Fatalf("expected IslandSheet height to grow when ConfirmingFullAuto=true: before=%d after=%d", h, confirmH)
-	}
-	if !tt.HasText(v78.FullAutoConfirmBody) || !tt.HasText(v78.FullAutoConfirmCancel) || !tt.HasText(v78.FullAutoConfirmBtn) {
-		t.Fatalf("missing Full Auto confirmation banner copy; texts=%v", tt.Texts())
+	if len(calls) != 1 || calls[0].mode != config.ExecutionModeApproval || calls[0].tier != config.ApprovalPolicyStrict {
+		t.Fatalf("AskEveryTitle unexpected calls=%v", calls)
 	}
 
-	// Keyboard Enter / Space on the confirmation button MUST be blocked.
-	tt.KeyPress(0, mygoui.KeyEnter)
-	tt.KeyRelease(0, mygoui.KeyEnter)
-	tt.KeyPress(0, mygoui.KeySpace)
-	tt.KeyRelease(0, mygoui.KeySpace)
+	// Select Only when it matters -> ApprovalPolicyRelaxedSafe.
+	if err := tt.Click(ocZH.AskMattersTitle); err != nil {
+		t.Fatalf("click AskMattersTitle: %v", err)
+	}
 	tt.Frame()
-	if len(calls) != 3 || !qi.QuickSettings.ConfirmingFullAuto.Get() {
-		t.Fatalf("keyboard Enter/Space must not confirm Full Auto; calls=%v confirming=%v", calls, qi.QuickSettings.ConfirmingFullAuto.Get())
+	if len(calls) != 2 || calls[1].mode != config.ExecutionModeAuto || calls[1].tier != config.ApprovalPolicyRelaxedSafe {
+		t.Fatalf("AskMattersTitle unexpected calls=%v", calls)
 	}
 
-	// Clicking Cancel clears confirmation without changing mode.
-	if err := tt.Click(v78.FullAutoConfirmCancel); err != nil {
-		t.Fatalf("click Cancel on Full Auto confirmation: %v", err)
+	// Select Never -> ApprovalPolicyFullAuto with plain-language risk disclosure (settings-ask-never.jpg).
+	if err := tt.Click(ocZH.AskNeverTitle); err != nil {
+		t.Fatalf("click AskNeverTitle: %v", err)
 	}
 	tt.Frame()
-	if qi.QuickSettings.ConfirmingFullAuto.Get() || len(calls) != 3 {
-		t.Fatalf("Cancel must dismiss confirmation without calling preset; calls=%v", calls)
+	if len(calls) != 3 || calls[2].mode != config.ExecutionModeAuto || calls[2].tier != config.ApprovalPolicyFullAuto {
+		t.Fatalf("AskNeverTitle unexpected calls=%v", calls)
+	}
+	if !tt.HasText(ocZH.AskNeverWarn) {
+		t.Fatalf("expected plain-language risk disclosure %q; texts=%v", ocZH.AskNeverWarn, tt.Texts())
 	}
 
-	// Clicking Full Auto -> confirming with pointer click applies (auto, full_auto) and updates badge.
-	if err := tt.Click(v78.ModeBadgeFullAuto); err != nil {
-		t.Fatalf("re-open Full Auto confirmation: %v", err)
-	}
-	tt.Frame()
-	if err := tt.Click(v78.FullAutoConfirmBtn); err != nil {
-		t.Fatalf("click confirm Full Auto button: %v", err)
-	}
-	tt.Frame()
-	if len(calls) != 4 || calls[3].mode != config.ExecutionModeAuto || calls[3].tier != config.ApprovalPolicyFullAuto {
-		t.Fatalf("confirm Full Auto unexpected calls=%v", calls)
-	}
-	if qi.QuickSettings.ConfirmingFullAuto.Get() {
-		t.Fatal("ConfirmingFullAuto should reset to false after confirmation")
-	}
-	if got := execModeBadgeLabel(LangZH, qi.ExecMode.Get(), qi.ApprovalTier.Get()); got != v78.ModeBadgeFullAuto {
-		t.Fatalf("floating bar badge label=%q, want %q", got, v78.ModeBadgeFullAuto)
-	}
-	if got := execModeBadgeLabel(LangEN, qi.ExecMode.Get(), qi.ApprovalTier.Get()); got != v078For(LangEN).ModeBadgeFullAuto {
-		t.Fatalf("EN floating bar badge label=%q, want %q", got, v078For(LangEN).ModeBadgeFullAuto)
-	}
-
-	// Verify Full Auto visual badge differs distinctly from AI Auto, Approval, and Read-Only.
+	// Verify Full Auto visual badge helper remains distinct across modes.
 	fullSpec := execModeBadgeVisual(LangEN, true, string(config.ApprovalPolicyFullAuto))
 	autoSpec := execModeBadgeVisual(LangEN, true, string(config.ApprovalPolicyRelaxedSafe))
 	apprSpec := execModeBadgeVisual(LangEN, true, string(config.ApprovalPolicyStandard))
@@ -195,40 +153,28 @@ func TestV079_QSSafetyAndSettingsFullAutoConfirmationGuard(t *testing.T) {
 	defer ttQS.Close()
 	ttQS.Frame()
 
+	ocEN := osCopyFor(LangEN)
 	v78EN := v078For(LangEN)
-	if err := ttQS.Click(v78EN.ModeBadgeFullAuto); err != nil {
-		t.Fatalf("click Full Auto on QSSafety: %v", err)
+	if err := ttQS.Click(ocEN.AskNeverTitle); err != nil {
+		t.Fatalf("click Never on QSSafety: %v", err)
 	}
 	ttQS.Frame()
-	if qsCalls != 0 || !qs.ConfirmingFullAuto.Get() {
-		t.Fatalf("QSSafety Full Auto click must open confirmation first; calls=%d confirming=%v", qsCalls, qs.ConfirmingFullAuto.Get())
+	if qsCalls != 1 || qsMode != config.ExecutionModeAuto || qsTier != config.ApprovalPolicyFullAuto || !ttQS.HasText(ocEN.AskNeverWarn) {
+		t.Fatalf("QSSafety Never must apply full_auto and show risk warning; calls=%d mode=%q tier=%q texts=%v", qsCalls, qsMode, qsTier, ttQS.Texts())
 	}
-	// Clicking another mode dismisses confirmation and applies immediately.
-	if err := ttQS.Click(v076For(LangEN).ModeBadgeReadOnly); err != nil {
-		t.Fatalf("click Read-Only while confirming on QSSafety: %v", err)
-	}
-	ttQS.Frame()
-	if qs.ConfirmingFullAuto.Get() || qsCalls != 1 || qsMode != config.ExecutionModeReadOnly {
-		t.Fatalf("clicking Read-Only should dismiss confirmation & apply immediately; calls=%d mode=%q", qsCalls, qsMode)
-	}
-	// Navigating away from QSSafety also resets ConfirmingFullAuto.
-	qs.ConfirmingFullAuto.Set(true)
+	// Navigating away from QSSafety resets ConfirmingFullAuto.
 	qs.goPage(QSRoot)
 	if qs.ConfirmingFullAuto.Get() {
 		t.Fatal("goPage must reset ConfirmingFullAuto")
 	}
 	qs.goPage(QSSafety)
 	ttQS.Frame()
-	if err := ttQS.Click(v78EN.ModeBadgeFullAuto); err != nil {
-		t.Fatalf("re-open Full Auto confirmation on QSSafety: %v", err)
+	if err := ttQS.Click(ocEN.AskMattersTitle); err != nil {
+		t.Fatalf("click Only when it matters on QSSafety: %v", err)
 	}
 	ttQS.Frame()
-	if err := ttQS.Click(v78EN.FullAutoConfirmBtn); err != nil {
-		t.Fatalf("confirm Full Auto on QSSafety: %v", err)
-	}
-	ttQS.Frame()
-	if qsCalls != 2 || qsMode != config.ExecutionModeAuto || qsTier != config.ApprovalPolicyFullAuto {
-		t.Fatalf("QSSafety confirm unexpected: calls=%d mode=%q tier=%q", qsCalls, qsMode, qsTier)
+	if qsCalls != 2 || qsMode != config.ExecutionModeAuto || qsTier != config.ApprovalPolicyRelaxedSafe {
+		t.Fatalf("QSSafety Only when it matters unexpected: calls=%d mode=%q tier=%q", qsCalls, qsMode, qsTier)
 	}
 
 	// 2. Control Center Settings card enforces the exact same guard.
@@ -292,7 +238,6 @@ func TestV079_AllEightLocalesSafetyCopyAndRendering(t *testing.T) {
 	defer tt.Close()
 
 	for _, lang := range langs {
-		v76 := v076For(lang)
 		v78 := v078For(lang)
 		for name, val := range map[string]string{
 			"ModeBadgeFullAuto":     v78.ModeBadgeFullAuto,
@@ -309,50 +254,50 @@ func TestV079_AllEightLocalesSafetyCopyAndRendering(t *testing.T) {
 			}
 		}
 
+		oc := osCopyFor(lang)
+		for name, val := range map[string]string{
+			"RowAskBefore":      oc.RowAskBefore,
+			"AskMattersTitle":   oc.AskMattersTitle,
+			"AskEveryTitle":     oc.AskEveryTitle,
+			"AskNeverTitle":     oc.AskNeverTitle,
+			"AskNeverWarn":      oc.AskNeverWarn,
+			"AskAlwaysStopHint": oc.AskAlwaysStopHint,
+		} {
+			if strings.TrimSpace(val) == "" {
+				t.Fatalf("locale %s field %s is empty", lang, name)
+			}
+		}
+
 		langSig.Set(lang)
-		qs.ConfirmingFullAuto.Set(true)
+		qs.Page.Set(QSRoot)
+		tt.Frame()
+		if !tt.HasText(oc.RowAskBefore) || !tt.HasText(oc.AskNeverTitle) {
+			t.Fatalf("locale %s QSRoot missing Ask before row/Never summary; texts=%v", lang, tt.Texts())
+		}
+
+		qs.Page.Set(QSSafety)
 		tt.Frame()
 		for _, want := range []string{
-			v78.ModeBadgeFullAuto,
-			v76.ModeBadgeAuto,
-			v76.ModeBadgeApproval,
-			v76.ModeBadgeReadOnly,
-			v78.SafetySummaryFullAuto,
-			v78.FullAutoConfirmBody,
-			v78.FullAutoConfirmCancel,
-			v78.FullAutoConfirmBtn,
+			oc.AskMattersTitle,
+			oc.Suggested,
+			oc.AskEveryTitle,
+			oc.AskNeverTitle,
+			oc.AskNeverWarn,
 		} {
 			if !tt.HasText(want) {
-				t.Fatalf("locale %s QSRoot missing %q; texts=%v", lang, want, tt.Texts())
+				t.Fatalf("locale %s QSSafety missing %q; texts=%v", lang, want, tt.Texts())
 			}
 		}
-		// Verify all 4 pills sit cleanly on one non-overlapping horizontal row inside the 368px drawer.
-		var prevRight float32 = -1
-		var rowY float32 = -1
-		var rects []string
-		for _, pillLbl := range []string{v78.ModeBadgeFullAuto, v76.ModeBadgeAuto, v76.ModeBadgeApproval, v76.ModeBadgeReadOnly} {
-			r, ok := tt.Find(pillLbl)
+		for _, rowLbl := range []string{oc.AskMattersTitle, oc.AskEveryTitle, oc.AskNeverTitle} {
+			r, ok := tt.Find(rowLbl)
 			if !ok {
-				t.Fatalf("locale %s missing pill rect for %q", lang, pillLbl)
+				t.Fatalf("locale %s missing radio row rect for %q", lang, rowLbl)
 			}
-			rects = append(rects, pillLbl+":"+fmtRect(r))
 			if r.W <= 0 || r.H <= 0 || r.X < 0 || r.X+r.W > QuickSettingsDrawerWidth {
-				t.Fatalf("locale %s pill %q clipped outside [0,%d]: rect=%+v (all=%v)", lang, pillLbl, QuickSettingsDrawerWidth, r, rects)
+				t.Fatalf("locale %s radio row %q clipped outside [0,%d]: rect=%+v", lang, rowLbl, QuickSettingsDrawerWidth, r)
 			}
-			if rowY < 0 {
-				rowY = r.Y
-			} else {
-				diff := r.Y - rowY
-				if diff < -2 || diff > 2 {
-					t.Fatalf("locale %s pill %q wrapped off single row: rowY=%.1f rect=%+v (all=%v)", lang, pillLbl, rowY, r, rects)
-				}
-			}
-			if prevRight >= 0 && r.X < prevRight-1 {
-				t.Fatalf("locale %s pill %q overlaps previous pill (prevRight=%.1f): rect=%+v (all=%v)", lang, pillLbl, prevRight, r, rects)
-			}
-			prevRight = r.X + r.W
 		}
-		t.Logf("locale=%s pills=%v", lang, rects)
+		t.Logf("locale=%s ask-before OK", lang)
 		if got := execModeBadgeLabel(lang, true, string(config.ApprovalPolicyFullAuto)); got != v78.ModeBadgeFullAuto {
 			t.Fatalf("locale %s execModeBadgeLabel=%q, want %q", lang, got, v78.ModeBadgeFullAuto)
 		}

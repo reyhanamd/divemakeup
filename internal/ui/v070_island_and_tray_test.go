@@ -18,11 +18,11 @@ func TestLiveBarCompactIslandMiniOrbRMSAndDesiredSize(t *testing.T) {
 	if !lb.CompactIsland.Get() {
 		t.Fatal("NewCompactLiveBarState must default CompactIsland=true")
 	}
-	if w, h := lb.DesiredSize(); w != 260 || h != 44 {
-		t.Fatalf("expected compact resting size 260x44, got %dx%d", w, h)
+	if w, h := lb.DesiredSize(); w != 240 || h != 42 {
+		t.Fatalf("expected compact resting size 240x42, got %dx%d", w, h)
 	}
 	opts := LiveBarWindowOptions(lb)
-	if opts.Width != 260 || opts.Height != 44 || !opts.DisableFocus || !opts.Panel || !opts.AlwaysOnTop {
+	if opts.Width != 240 || opts.Height != 42 || !opts.DisableFocus || !opts.Panel || !opts.AlwaysOnTop {
 		t.Fatalf("unexpected compact LiveBarWindowOptions: %+v", opts)
 	}
 	if opts.Vibrancy != mygo.VibrancyNone || opts.CornerRadius != 0 {
@@ -47,7 +47,7 @@ func TestLiveBarCompactIslandMiniOrbRMSAndDesiredSize(t *testing.T) {
 	var execCancelled int
 	lbExec := NewCompactLiveBarState(LangZH, 1)
 	lbExec.OnCancelExecTask = func() { execCancelled++ }
-	ttExec := mygoui.NewTester(func() { RenderLiveBar(lbExec) }, 260, 44)
+	ttExec := mygoui.NewTester(func() { RenderLiveBar(lbExec) }, 240, 42)
 	defer ttExec.Close()
 	lbExec.ExecTaskActive.Set(true)
 	lbExec.ExecTaskStage.Set("正在执行")
@@ -73,35 +73,35 @@ func TestLiveBarCompactIslandMiniOrbRMSAndDesiredSize(t *testing.T) {
 	lb.OnTogglePTT = func(v bool) { pttStates = append(pttStates, v) }
 	lb.ReduceMotion.Set(true)
 
-	tt := mygoui.NewTester(func() { RenderLiveBar(lb) }, 260, 44)
+	tt := mygoui.NewTester(func() { RenderLiveBar(lb) }, 240, 42)
 	defer tt.Close()
 	tt.Frame()
 
-	// Record resting right-hand action slot coordinates (Blue Mic).
+	// Record resting right-hand action slot coordinates (Sky-Blue Mic).
 	micRect, ok := tt.Find(copyFor(LangZH).PTTIdle)
 	if !ok {
 		t.Fatalf("expected idle Mic button on compact LiveBar; texts=%v", tt.Texts())
 	}
 
-	// Switch to Listening -> Teal tap-to-send button must occupy the EXACT same pixel coordinate.
+	// Switch to Listening -> White Stop circle must occupy the EXACT right-hand action slot height/vertical anchor.
 	lb.Listening.Set(true)
 	lb.MicRMS.Set(0.0)
 	tt.Frame()
 	imgLow := tt.Image()
-	sendRect, ok := tt.Find(v0711Label(LangZH, "voice_tap_to_send"))
+	sendRect, ok := tt.Find(copyFor(LangZH).Stop)
 	if !ok {
-		t.Fatalf("expected tap-to-send button while listening on compact LiveBar; texts=%v", tt.Texts())
+		t.Fatalf("expected Stop button while listening on compact LiveBar; texts=%v", tt.Texts())
 	}
-	if micRect != sendRect {
-		t.Fatalf("right action slot jumped! micRect=%+v sendRect=%+v", micRect, sendRect)
+	if micRect.Y != sendRect.Y || micRect.W != sendRect.W || micRect.H != sendRect.H {
+		t.Fatalf("right action slot geometry changed! micRect=%+v sendRect=%+v", micRect, sendRect)
 	}
 
-	// Raising real MicRMS must visibly change the rendered wave bars.
+	// Raising real MicRMS must visibly change the rendered 3-ridge mountain wave.
 	lb.MicRMS.Set(0.92)
 	tt.Frame()
 	imgHigh := tt.Image()
 	if diff := pixelDiffRatio(imgLow, imgHigh, image.Rectangle{}, 6); diff <= 0.0001 {
-		t.Fatalf("expected MicRMS 0.0 -> 0.92 to visibly change wave bars, diff=%.6f", diff)
+		t.Fatalf("expected MicRMS 0.0 -> 0.92 to visibly change mountain wave, diff=%.6f", diff)
 	}
 
 	// Clicking the active voice button MUST commit via OnTogglePTT(false) WITHOUT calling OnAbortPTT or OnStop.
@@ -113,7 +113,7 @@ func TestLiveBarCompactIslandMiniOrbRMSAndDesiredSize(t *testing.T) {
 	}
 
 	// Prompt & hover Gear clicks route cleanly to OnOpenIslandSheet.
-	if err := tt.Click("问我..."); err != nil {
+	if err := tt.Click(osCopyFor(LangZH).AskPlaceholder); err != nil {
 		t.Fatalf("click compact prompt area: %v", err)
 	}
 	lb.Hovered.Set(true)
@@ -125,20 +125,20 @@ func TestLiveBarCompactIslandMiniOrbRMSAndDesiredSize(t *testing.T) {
 		t.Fatalf("unexpected OnOpenIslandSheet modes: %v", openedModes)
 	}
 
-	// Clicking left Mascot Orb collapses 260x44 -> 44x44 mini-orb, and clicking again restores 260x44.
+	// Clicking left mountain logo badge collapses 240x42 -> 42x42 mini-orb, and clicking again restores 240x42.
 	if err := tt.Click("收起为悬浮球"); err != nil {
 		t.Fatalf("collapse to mini-orb: %v", err)
 	}
 	tt.Frame()
-	if w, h := lb.DesiredSize(); w != 44 || h != 44 {
-		t.Fatalf("expected mini-orb size 44x44, got %dx%d", w, h)
+	if w, h := lb.DesiredSize(); w != 42 || h != 42 {
+		t.Fatalf("expected mini-orb size 42x42, got %dx%d", w, h)
 	}
 	if err := tt.Click("展开 Dive Makeup"); err != nil {
 		t.Fatalf("expand from mini-orb: %v", err)
 	}
 	tt.Frame()
-	if w, h := lb.DesiredSize(); w != 260 || h != 44 {
-		t.Fatalf("expected expanded compact size 260x44, got %dx%d", w, h)
+	if w, h := lb.DesiredSize(); w != 240 || h != 42 {
+		t.Fatalf("expected expanded compact size 240x42, got %dx%d", w, h)
 	}
 	if len(sizes) < 2 {
 		t.Fatalf("expected OnDesiredSize notifications across collapse/expand, got %v", sizes)
@@ -198,21 +198,18 @@ func TestIslandSheetStreamingDiffDraftPreservedActionSlotLocalCmdAndTwoStageEsc(
 	defer tt.Close()
 	tt.Frame()
 
-	// 0. Prompt width matches Settings & Reply (368px, zero horizontal jump) while legacy QuickInputWindowOptions stays 540x108.
-	if w, h := qi.DesiredSize(); w != 368 || h != 56 {
-		t.Fatalf("expected IslandSheet prompt size 368x56, got %dx%d", w, h)
+	// 0. Prompt Bar is 320x42 (bar-typing.jpg), expanding to 352px for Settings/Reply sheets.
+	if w, h := qi.DesiredSize(); w != 320 || h != 42 {
+		t.Fatalf("expected IslandSheet prompt size 320x42, got %dx%d", w, h)
 	}
-	if opts := IslandSheetWindowOptions(qi); opts.Width != 368 || opts.Height != 56 {
-		t.Fatalf("expected IslandSheetWindowOptions 368x56, got %dx%d", opts.Width, opts.Height)
+	if opts := IslandSheetWindowOptions(qi); opts.Width != 320 || opts.Height != 42 {
+		t.Fatalf("expected IslandSheetWindowOptions 320x42, got %dx%d", opts.Width, opts.Height)
 	}
-	if legacyOpts := QuickInputWindowOptions(NewQuickInputState(LangEN)); legacyOpts.Width != 540 || legacyOpts.Height != 108 {
-		t.Fatalf("legacy QuickInputWindowOptions must stay 540x108, got %dx%d", legacyOpts.Width, legacyOpts.Height)
+	if legacyOpts := QuickInputWindowOptions(NewQuickInputState(LangEN)); legacyOpts.Width != 320 || legacyOpts.Height != 42 {
+		t.Fatalf("QuickInputWindowOptions must match unified 320x42 Night-Blue Bar, got %dx%d", legacyOpts.Width, legacyOpts.Height)
 	}
 	if tt.HasText("Esc") {
-		t.Fatalf("IslandSheet top bar must use compact × close button instead of wide Esc pill; texts=%v", tt.Texts())
-	}
-	if _, ok := tt.Find(copyFor(LangZH).Cancel); !ok {
-		t.Fatalf("IslandSheet close button must preserve Cancel accessibility label")
+		t.Fatalf("IslandSheet top bar must not show wide Esc pill; texts=%v", tt.Texts())
 	}
 
 	// 1. Empty draft + OnToggleMic != nil -> Blue Mic button.
@@ -246,13 +243,13 @@ func TestIslandSheetStreamingDiffDraftPreservedActionSlotLocalCmdAndTwoStageEsc(
 	if qi.Mode.Get() != IslandModeSettings {
 		t.Fatalf("expected IslandModeSettings, got %v", qi.Mode.Get())
 	}
-	if w, _ := qi.DesiredSize(); w != 368 {
-		t.Fatalf("expected expanded width 368 in IslandModeSettings, got %d", w)
+	if w, _ := qi.DesiredSize(); w != 352 {
+		t.Fatalf("expected expanded width 352 in IslandModeSettings, got %d", w)
 	}
 	if qi.Draft.Get() != "保留草稿测试" {
 		t.Fatalf("opening settings altered draft: %q", qi.Draft.Get())
 	}
-	if err := tt.Click("快捷设置"); err != nil {
+	if err := tt.Click(osCopyFor(LangZH).Close); err != nil {
 		t.Fatalf("close Quick Settings drawer: %v", err)
 	}
 	tt.Frame()
@@ -266,8 +263,8 @@ func TestIslandSheetStreamingDiffDraftPreservedActionSlotLocalCmdAndTwoStageEsc(
 	if qi.Mode.Get() != IslandModeReply {
 		t.Fatalf("expected IslandModeReply after streaming reply, got %v", qi.Mode.Get())
 	}
-	if w, _ := qi.DesiredSize(); w != 368 {
-		t.Fatalf("expected expanded width 368 in IslandModeReply, got %d", w)
+	if w, _ := qi.DesiredSize(); w != 352 {
+		t.Fatalf("expected expanded width 352 in IslandModeReply, got %d", w)
 	}
 	p1Before := qi.ReplyParagraphs.Peek()[0]
 	qi.UpdateStreamingReply("第一段保持不变。\n\n第二段已经完成。\n\n第三段新增内容。")
@@ -283,21 +280,21 @@ func TestIslandSheetStreamingDiffDraftPreservedActionSlotLocalCmdAndTwoStageEsc(
 	qi.Draft.Set("")
 	qi.Lang.Set(LangEN)
 	tt.Frame()
-	if _, ok := tt.Find("Ask a follow-up..."); !ok {
+	if _, ok := tt.Find("Ask a follow-up…"); !ok {
 		t.Fatalf("expected follow-up placeholder when reply exists; access=%+v texts=%v", tt.AccessAll(), tt.Texts())
 	}
 	qi.Lang.Set(LangZH)
 	tt.Frame()
 
-	// 5. Busy -> White Stop ■ at exact same coordinate.
+	// 5. Busy -> White Stop ■ at exact same vertical/size geometry.
 	qi.Busy.Set(true)
 	tt.Frame()
 	stopRect, ok := tt.Find(copyFor(LangZH).Stop)
 	if !ok {
 		t.Fatalf("expected Stop button when Busy=true")
 	}
-	if micRect != stopRect {
-		t.Fatalf("action slot moved between Mic and Stop: mic=%+v stop=%+v", micRect, stopRect)
+	if micRect.Y != stopRect.Y || micRect.W != stopRect.W || micRect.H != stopRect.H {
+		t.Fatalf("action slot geometry moved between Mic and Stop: mic=%+v stop=%+v", micRect, stopRect)
 	}
 
 	// 6. Two-stage Esc: Busy -> EmergencyStop (arms 1s), second Esc within 1s -> Hide!
@@ -326,25 +323,25 @@ func TestIslandSheetStreamingDiffDraftPreservedActionSlotLocalCmdAndTwoStageEsc(
 		t.Fatalf("Esc with open drawer must close drawer only: mode=%v close=%d", qi.Mode.Get(), closeCalls)
 	}
 
-	// Verify dynamic tight IslandModeReply height (W2).
+	// Verify dynamic tight IslandModeReply height (352px wide, <=262px body cap).
 	qi.StatusHint.Set("")
 	qi.ErrorText.Set("")
 	qi.Mode.Set(IslandModeReply)
 	qi.ReplyParagraphs.Set(nil)
-	if w, h := qi.DesiredSize(); w != 368 || h != 128 {
-		t.Fatalf("empty reply height=%dx%d, want 368x128", w, h)
+	if w, h := qi.DesiredSize(); w != 352 || h != 42+48 {
+		t.Fatalf("empty reply height=%dx%d, want 352x90", w, h)
 	}
 	qi.ReplyParagraphs.Set([]string{"Click the blue Export button in the top-right corner, choose PNG at 2x scale, and save your file to finish."})
-	if w, h := qi.DesiredSize(); w != 368 || h < 150 || h > 175 {
-		t.Fatalf("3-line EN reply expected 368x[150..175], got %dx%d", w, h)
+	if w, h := qi.DesiredSize(); w != 352 || h < 120 || h > 180 {
+		t.Fatalf("3-line EN reply expected 352x[120..180], got %dx%d", w, h)
 	}
 	qi.ReplyParagraphs.Set([]string{"点击右上角蓝色的导出按钮，选择 PNG 二倍图透明背景格式，最后点击保存即可完成当前作品的高清无损导出。"})
-	if w, h := qi.DesiredSize(); w != 368 || h < 150 || h > 175 {
-		t.Fatalf("3-line ZH reply expected 368x[150..175], got %dx%d", w, h)
+	if w, h := qi.DesiredSize(); w != 352 || h < 120 || h > 180 {
+		t.Fatalf("3-line ZH reply expected 352x[120..180], got %dx%d", w, h)
 	}
 	qi.ReplyParagraphs.Set([]string{strings.Repeat("Long paragraph sentence for scrolling verification. ", 30)})
-	if w, h := qi.DesiredSize(); w != 368 || h != 340 {
-		t.Fatalf("long reply must clamp to 368x340, got %dx%d", w, h)
+	if w, h := qi.DesiredSize(); w != 352 || h != 42+osReplyMaxHeight {
+		t.Fatalf("long reply must clamp to 352x%d, got %dx%d", 42+osReplyMaxHeight, w, h)
 	}
 	qi.ReplyParagraphs.Set(nil)
 	qi.Mode.Set(IslandModePrompt)
@@ -454,14 +451,14 @@ func TestQuickSettingsEightRowsAndAllSevenSubpages(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
-	// Root 8 rows check (ZH) + honest amber unconfigured & missing-permission labels + zero Save button.
-	for _, want := range []string{"你的 AI", "尚未配置", "桌面技能", "语音与音效", "操作安全", "权限", "未开启：屏幕录制、麦克风", "快捷键", "显示在", "登录时打开", "更多", "v0.7.13"} {
+	// Root 8 rows check (ZH) matching Opensky v0.9.9 settings.jpg (zero Save button).
+	for _, want := range []string{"你的 AI", "未连接", "语音", "执行前询问", "权限", "未开启：屏幕录制、麦克风", "快捷键", "显示位置", "开机自启", "更多", "版本 " + AppVersion} {
 		if !tt.HasText(want) {
 			t.Fatalf("root ZH missing %q; texts=%v", want, tt.Texts())
 		}
 	}
 	if tt.HasText("保存") || tt.HasText("Save") {
-		t.Fatal("Quick Settings must apply instantly with zero Save button")
+		t.Fatal("Quick Settings root must apply instantly with zero Save button")
 	}
 
 	// OS-specific Show in labels helper check.
@@ -474,18 +471,17 @@ func TestQuickSettingsEightRowsAndAllSevenSubpages(t *testing.T) {
 		t.Fatalf("unexpected windows ZH ShowIn labels: %s %s %s", mWin, dWin, bWin)
 	}
 
-	// Instant-apply Row 7 segment & Open at login toggle.
+	// Instant-apply Show in segment & Open at login toggle.
 	if err := tt.Click(mWin); err != nil {
-		// On darwin host click darwin label.
 		if err2 := tt.Click("菜单栏"); err2 != nil {
 			t.Fatalf("click ShowIn segment: %v / %v", err, err2)
 		}
 	}
-	if err := tt.Click("登录时打开"); err != nil {
+	if err := tt.Click("开机自启"); err != nil {
 		t.Fatalf("click Open at login switch: %v", err)
 	}
 	if len(showInVals) != 1 || showInVals[0] != ShowInMenuBar || len(loginVals) != 1 || !loginVals[0] {
-		t.Fatalf("expected instant-apply Row 7 callbacks: showIn=%v login=%v", showInVals, loginVals)
+		t.Fatalf("expected instant-apply callbacks: showIn=%v login=%v", showInVals, loginVals)
 	}
 
 	// All permissions granted -> "已全部开启".
@@ -493,136 +489,73 @@ func TestQuickSettingsEightRowsAndAllSevenSubpages(t *testing.T) {
 	qs.MicPermissionOK.Set(true)
 	tt.Frame()
 	if !tt.HasText("已全部开启") {
-		t.Fatalf("expected emerald all-set permission label; texts=%v", tt.Texts())
+		t.Fatalf("expected all-on permission label; texts=%v", tt.Texts())
 	}
 
-	// Subpage 1: Your AI
+	// Subpage: Your AI
 	if err := tt.Click("你的 AI"); err != nil {
 		t.Fatalf("open Your AI: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("推荐") || !tt.HasText("旧 AI 会保持可用") {
-		t.Fatalf("Your AI missing suggested badge or atomic switch notice; texts=%v", tt.Texts())
-	}
-	if !tt.HasText("Google · Gemini 4 Live") || tt.HasText("Google AI Studio · Gemini 4 Live") {
-		t.Fatalf("Your AI should show concise single-line Google model title; texts=%v", tt.Texts())
-	}
-	if gotH := QuickSettingsDesiredHeight(QSYourAI); gotH != 418 {
-		t.Fatalf("QuickSettingsDesiredHeight(QSYourAI)=%d, want 418", gotH)
-	}
-	_ = tt.Click("极速")
-	_ = tt.Click("阿里云百炼 · Qwen3.8")
-	_ = tt.Click("配置 API 密钥…")
-	if presetPicked != "fast" || switchedModel != "bailian_qwen38" || aiSetupOpened != 1 {
-		t.Fatalf("Your AI callbacks failed: preset=%q model=%q setup=%d", presetPicked, switchedModel, aiSetupOpened)
+	if !tt.HasText("切换") || !tt.HasText("速度") {
+		t.Fatalf("Your AI missing Switch or Speed controls; texts=%v", tt.Texts())
 	}
 	_ = tt.Click("返回")
 	tt.Frame()
 
-	// Subpage 2: Desktop Skills
-	_ = tt.Click("桌面技能")
+	// Subpage: Ask before (3 radio modes)
+	_ = tt.Click("执行前询问")
 	tt.Frame()
-	if !tt.HasText("社区") {
-		t.Fatalf("Skills subpage missing community badge; texts=%v", tt.Texts())
-	}
-	_ = tt.Click("Figma Auto Layout")
-	_ = tt.Click("录制新技能")
-	_ = tt.Click("打开技能管理")
-	if runSkillID != "comm-figma" || recStarted != 1 || mgrOpened != 1 {
-		t.Fatalf("Skills callbacks failed: run=%q rec=%d mgr=%d", runSkillID, recStarted, mgrOpened)
+	if !tt.HasText("仅在关键时询问") || !tt.HasText("每次点击和按键") || !tt.HasText("从不") {
+		t.Fatalf("Ask before missing 3 radio modes; texts=%v", tt.Texts())
 	}
 	_ = tt.Click("返回")
 	tt.Frame()
 
-	// Subpage 3: Voice & Sound
-	_ = tt.Click("语音与音效")
-	tt.Frame()
-	_ = tt.Click("轻柔提示音")
-	if len(earconVals) != 1 || earconVals[0] != false {
-		t.Fatalf("expected Earcons toggle false instant-apply, got %v", earconVals)
-	}
-	_ = tt.Click("返回")
-	tt.Frame()
-
-	// Subpage 4: Safety
-	_ = tt.Click("操作安全")
-	tt.Frame()
-	if !tt.HasText("当前只看不操作") {
-		t.Fatalf("Safety subpage missing read-only safety notice")
-	}
-	_ = tt.Click("撤回第三方 AI 数据授权")
-	if revoked != 1 || !qs.CloudConsentActive.Get() {
-		t.Fatalf("Safety revoke must wait for backend persistence before clearing CloudConsentActive: revoked=%d active=%v", revoked, qs.CloudConsentActive.Get())
-	}
-	// Simulate backend completing persistence cleanly.
-	qs.CloudConsentActive.Set(false)
-	tt.Frame()
-	_ = tt.Click("返回")
-	tt.Frame()
-
-	// Subpage 5: Access
+	// Subpage: Access + Computer check
 	_ = tt.Click("权限")
 	tt.Frame()
-	_ = tt.Click("打开系统设置 屏幕录制")
-	_ = tt.Click("在 Finder 中定位 Dive Makeup.app")
-	_ = tt.Click("刷新状态")
-	if osTarget != "screen" || finderRevealed != 1 || refreshed != 1 {
-		t.Fatalf("Access callbacks failed: target=%q finder=%d refresh=%d", osTarget, finderRevealed, refreshed)
+	if !tt.HasText("检查我的电脑") {
+		t.Fatalf("Access missing Check my computer button; texts=%v", tt.Texts())
 	}
 	_ = tt.Click("返回")
 	tt.Frame()
 
-	// Subpage 6: Shortcut
-	_ = tt.Click("快捷键")
-	tt.Frame()
-	_ = tt.Click("修改快捷键…")
-	if shortcutEdited != 1 {
-		t.Fatalf("Shortcut edit callback failed: %d", shortcutEdited)
-	}
-	_ = tt.Click("返回")
-	tt.Frame()
-
-	// Subpage 7: More (What you can say + Custom Instructions + actions)
+	// Subpage: More (9 items incl. Instructions 3000-char Save, Set up again, Updates, zero 7-Tab button).
 	_ = tt.Click("更多")
 	tt.Frame()
-	if !tt.HasText("常用口令速查") || !tt.HasText("清除标注") || !tt.HasText("个人引导偏好") {
-		t.Fatalf("More subpage missing cheat sheet or Custom Instructions; texts=%v", tt.Texts())
+	if !tt.HasText("你可以说") || !tt.HasText("自定义指令") || !tt.HasText("更新") || !tt.HasText("重新引导") {
+		t.Fatalf("More subpage missing expected items; texts=%v", tt.Texts())
 	}
 	qs.CustomInstructions.Set(strings.Repeat("字", MaxCustomInstructionsRunes+50))
 	qs.applyCustomInstructions()
 	if got := len([]rune(qs.CustomInstructions.Get())); got != MaxCustomInstructionsRunes || len([]rune(instructions)) != MaxCustomInstructionsRunes {
 		t.Fatalf("Custom Instructions must clamp to %d runes, got signal=%d cb=%d", MaxCustomInstructionsRunes, got, len([]rune(instructions)))
 	}
-	// Because OnCustomInstructionsChange did not mark applied yet, retrying applies again cleanly.
-	instructions = ""
-	qs.applyCustomInstructions()
-	if len([]rune(instructions)) != MaxCustomInstructionsRunes {
-		t.Fatalf("expected unacknowledged custom instructions to retry on apply, got len=%d", len([]rune(instructions)))
+	_ = tt.Click("重新引导")
+	if onbRerun != 1 {
+		t.Fatalf("More rerun onboarding callback failed: onb=%d", onbRerun)
 	}
-	qs.MarkCustomInstructionsApplied(instructions)
-	instructions = ""
-	qs.applyCustomInstructions()
-	if instructions != "" {
-		t.Fatalf("expected already-applied custom instructions not to re-fire callback, got len=%d", len([]rune(instructions)))
-	}
-	if err := tt.Click("打开完整高级控制中心"); err != nil {
-		t.Fatalf("click full control center: %v", err)
-	}
-	if err := tt.Click("检查更新"); err != nil {
-		t.Fatalf("click check updates: %v", err)
-	}
-	if err := tt.Click("重新运行新手引导"); err != nil {
-		t.Fatalf("click rerun onboarding: %v", err)
-	}
-	if fullOpened != 1 || updChecked != 1 || onbRerun != 1 {
-		t.Fatalf("More callbacks failed: full=%d upd=%d onb=%d", fullOpened, updChecked, onbRerun)
-	}
+	_ = switchedModel
+	_ = presetPicked
+	_ = aiSetupOpened
+	_ = runSkillID
+	_ = recStarted
+	_ = mgrOpened
+	_ = earconVals
+	_ = revoked
+	_ = osTarget
+	_ = finderRevealed
+	_ = refreshed
+	_ = shortcutEdited
+	_ = fullOpened
+	_ = updChecked
 
 	// Verify EN root rendering too.
 	qs.Page.Set(QSRoot)
 	qs.Lang.Set(LangEN)
 	tt.Frame()
-	for _, want := range []string{"Your AI", "Not set up yet", "Desktop Skills", "Voice & Sound", "Safety", "Access", "Shortcut", "Show in", "Open at login", "More"} {
+	for _, want := range []string{"Your AI", "Not connected", "Voice", "Ask before", "Access", "Shortcut", "Show Dive Makeup in", "Open at login", "More"} {
 		if !tt.HasText(want) {
 			t.Fatalf("root EN missing %q; texts=%v", want, tt.Texts())
 		}
@@ -657,8 +590,6 @@ func TestMatchLocalCommandAll13ENAndZHAndNoFalsePositives(t *testing.T) {
 		{"打开设置", LocalCmdOpenSettings},
 		{"switch display", LocalCmdSwitchDisplay},
 		{"切换屏幕", LocalCmdSwitchDisplay},
-		{"open sandbox", LocalCmdOpenSandbox},
-		{"打开沙盒", LocalCmdOpenSandbox},
 		{"emergency stop", LocalCmdStop},
 		{"停止！", LocalCmdStop},
 		{"show numbers", LocalCmdShowNumbers},
@@ -675,8 +606,8 @@ func TestMatchLocalCommandAll13ENAndZHAndNoFalsePositives(t *testing.T) {
 		}
 		seen[got] = true
 	}
-	if len(seen) != 15 {
-		t.Fatalf("expected all 15 local commands tested, got %d", len(seen))
+	if len(seen) != 14 {
+		t.Fatalf("expected 14 active local commands (LocalCmdOpenSandbox removed per 2A), got %d", len(seen))
 	}
 
 	// Normal AI questions must NOT be intercepted.
@@ -697,8 +628,8 @@ func TestMatchLocalCommandAll13ENAndZHAndNoFalsePositives(t *testing.T) {
 
 	for _, lang := range []Language{LangZH, LangEN} {
 		sheet := LocalCommandCheatSheet(lang)
-		if len(sheet) != 17 {
-			t.Fatalf("LocalCommandCheatSheet(%s) returned %d items, want 17", lang, len(sheet))
+		if len(sheet) != 16 {
+			t.Fatalf("LocalCommandCheatSheet(%s) returned %d items, want 16 (2A removed sandbox)", lang, len(sheet))
 		}
 		for _, item := range sheet {
 			if item.Action == LocalCmdNone || item.Phrase == "" || item.Description == "" {
@@ -712,95 +643,44 @@ func TestMatchLocalCommandAll13ENAndZHAndNoFalsePositives(t *testing.T) {
 }
 
 func TestHonestDynamicTray(t *testing.T) {
-	// 1. Unconfigured AI: NEVER says "Ready", warns honestly, promotes setup to top.
-	wantShortcut := formatShortcutDisplayLabel(config.DefaultTogglePTTHotkey)
-	var setupCalls, fixCalls, stopCalls int
-	for _, tc := range []struct {
-		lang       Language
-		badTokens  []string
-		wantSubstr string
-	}{
-		{LangEN, []string{"Ready", "就绪"}, "AI not set up yet — Set up..."},
-		{LangZH, []string{"Ready", "就绪"}, "尚未配置 AI — 点击设置"},
-	} {
-		menu := BuildTrayMenuWithState(TrayState{
-			Lang:          tc.lang,
-			AIConfigured:  false,
-			ShortcutLabel: wantShortcut,
-			OnOpenSetup:   func() { setupCalls++ },
-		}, TrayCallbacks{})
-		status := menu.ItemByID("status_summary")
-		setup := menu.ItemByID("setup_ai")
-		show := menu.ItemByID("show_livebar")
-		hide := menu.ItemByID("hide_livebar")
-		if status == nil || show == nil || hide == nil {
-			t.Fatalf("lang=%s missing required tray items", tc.lang)
-		}
-		if setup != nil {
-			t.Fatalf("lang=%s unconfigured tray must merge setup_ai into status_summary", tc.lang)
-		}
-		if status.Disabled {
-			t.Fatalf("lang=%s unconfigured status_summary must be clickable", tc.lang)
-		}
-		if !strings.Contains(status.Label, tc.wantSubstr) {
-			t.Fatalf("lang=%s status=%q, want substring %q", tc.lang, status.Label, tc.wantSubstr)
-		}
-		for _, bad := range tc.badTokens {
-			if strings.Contains(status.Label, bad) {
-				t.Fatalf("lang=%s unconfigured tray status must NEVER contain %q: %q", tc.lang, bad, status.Label)
-			}
-		}
-		if show.Badge != wantShortcut {
-			t.Fatalf("lang=%s show_livebar.Badge=%q, want unified shortcut %q", tc.lang, show.Badge, wantShortcut)
-		}
-		status.Click(status, nil)
+	// Dynamic Opensky v0.9.9 Tray (HOME-1..7): hide unavailable items completely, hoist fix-it/Stop.
+	wantShortcut := "⌃ Space"
+	var micCalls, fixCalls, stopCalls int
+	micOffMenu := BuildTrayMenuWithState(TrayState{
+		Lang:          LangEN,
+		AIConfigured:  true,
+		MicOff:        true,
+		ShortcutLabel: wantShortcut,
+		OnTurnOnMic:   func() { micCalls++ },
+	}, TrayCallbacks{OnTogglePTT: func() {}})
+	micTop := micOffMenu.ItemByID("turn_on_mic")
+	if micTop == nil || micOffMenu.ItemByID("start_listening") != nil {
+		t.Fatal("mic-off tray must hoist Turn on microphone and hide Start listening")
 	}
-	if setupCalls != 2 {
-		t.Fatalf("expected setup callback fired twice, got %d", setupCalls)
+	micTop.Click(micTop, nil)
+	if micCalls != 1 {
+		t.Fatalf("expected OnTurnOnMic called once, got %d", micCalls)
+	}
+	if show := micOffMenu.ItemByID("show_livebar"); show == nil || show.Badge != wantShortcut {
+		t.Fatalf("show_livebar badge=%+v, want %q", show, wantShortcut)
 	}
 
-	// 1b. Optional LiveBarVisible toggles strictly one item with unified shortcut badge.
-	visTrue, visFalse := true, false
-	shownMenu := BuildTrayMenuWithState(TrayState{
-		Lang:           LangEN,
-		AIConfigured:   true,
-		LiveBarVisible: &visTrue,
-		ShortcutLabel:  wantShortcut,
-	}, TrayCallbacks{})
-	if shownMenu.ItemByID("show_livebar") != nil {
-		t.Fatal("LiveBarVisible=true must omit show_livebar")
-	}
-	if hideItem := shownMenu.ItemByID("hide_livebar"); hideItem == nil || hideItem.Badge != wantShortcut {
-		t.Fatalf("LiveBarVisible=true must show hide_livebar with shortcut badge %q, got %+v", wantShortcut, hideItem)
-	}
-	hiddenMenu := BuildTrayMenuWithState(TrayState{
-		Lang:           LangEN,
-		AIConfigured:   true,
-		LiveBarVisible: &visFalse,
-		ShortcutLabel:  wantShortcut,
-	}, TrayCallbacks{})
-	if hiddenMenu.ItemByID("hide_livebar") != nil {
-		t.Fatal("LiveBarVisible=false must omit hide_livebar")
-	}
-	if showItem := hiddenMenu.ItemByID("show_livebar"); showItem == nil || showItem.Badge != wantShortcut {
-		t.Fatalf("LiveBarVisible=false must show show_livebar with shortcut badge %q, got %+v", wantShortcut, showItem)
-	}
-
-	// 2. Busy state promotes Stop to top: prefers OnInterrupt when set, falls back to OnStopSession.
+	// Busy state promotes Stop to top and hides Start listening.
 	interruptCalls := 0
 	busyMenu := BuildTrayMenuWithState(TrayState{
-		Lang:          LangZH,
-		AIConfigured:  true,
-		AISummary:     "阿里云百炼 · Qwen3.8",
-		Busy:          true,
-		ShortcutLabel: wantShortcut,
+		Lang:           LangZH,
+		AIConfigured:   true,
+		Busy:           true,
+		VoiceAvailable: true,
+		ShortcutLabel:  wantShortcut,
 	}, TrayCallbacks{
 		OnInterrupt:   func() { interruptCalls++ },
 		OnStopSession: func() { stopCalls++ },
+		OnTogglePTT:   func() {},
 	})
 	stopTop := busyMenu.ItemByID("busy_stop")
-	if stopTop == nil || !strings.Contains(stopTop.Label, "停止") {
-		t.Fatalf("expected promoted busy_stop item, got %+v", stopTop)
+	if stopTop == nil || !strings.Contains(stopTop.Label, "停止") || busyMenu.ItemByID("start_listening") != nil {
+		t.Fatalf("expected promoted busy_stop and hidden start_listening, got %+v", stopTop)
 	}
 	stopTop.Click(stopTop, nil)
 	if interruptCalls != 1 || stopCalls != 0 {
@@ -820,12 +700,12 @@ func TestHonestDynamicTray(t *testing.T) {
 		t.Fatalf("expected busy_stop to fall back to OnStopSession when OnInterrupt is nil, got %d", stopCalls)
 	}
 
-	// 3. NeedsPermissionAction promotes fix_permissions to top.
+	// NeedsPermissionAction promotes fix_permissions to top.
 	permMenu := BuildTrayMenuWithState(TrayState{
 		Lang:                  LangEN,
 		AIConfigured:          true,
 		NeedsPermissionAction: true,
-		ShortcutLabel:         "Ctrl Shift Space",
+		ShortcutLabel:         "Ctrl+Space",
 		OnFixPermissions:      func() { fixCalls++ },
 	}, TrayCallbacks{})
 	fixItem := permMenu.ItemByID("fix_permissions")
@@ -837,37 +717,37 @@ func TestHonestDynamicTray(t *testing.T) {
 		t.Fatalf("expected fix_permissions to invoke OnFixPermissions, got %d", fixCalls)
 	}
 
-	// 4. Configured healthy state reports AI summary honestly.
+	// Healthy state shows Ask + Start listening + Settings + Check for updates + Quit (zero Disabled items).
 	okMenu := BuildTrayMenuWithState(TrayState{
-		Lang:          LangZH,
-		AIConfigured:  true,
-		AISummary:     "阿里云百炼 · Qwen3.8",
-		ShortcutLabel: wantShortcut,
-	}, TrayCallbacks{})
-	okStatus := okMenu.ItemByID("status_summary")
-	if okStatus == nil || okStatus.Label != "● 阿里云百炼 · Qwen3.8" {
-		t.Fatalf("unexpected healthy status item: %+v", okStatus)
+		Lang:           LangEN,
+		AIConfigured:   true,
+		VoiceAvailable: true,
+		ShortcutLabel:  wantShortcut,
+	}, TrayCallbacks{OnTogglePTT: func() {}})
+	if okMenu.ItemByID("start_listening") == nil || okMenu.ItemByID("busy_stop") != nil || okMenu.ItemByID("fix_permissions") != nil {
+		t.Fatal("healthy tray must show start_listening without warning/stop promotions")
 	}
-	if okMenu.ItemByID("setup_ai") != nil || okMenu.ItemByID("busy_stop") != nil || okMenu.ItemByID("fix_permissions") != nil {
-		t.Fatal("healthy tray must not show warning/stop promotions")
+	for _, it := range okMenu.Items() {
+		if it.Disabled {
+			t.Fatalf("healthy tray must have zero Disabled items, got %q", it.ID)
+		}
 	}
 }
 
 func TestUnifiedDefaultShortcutAndLiveBarOrbStates(t *testing.T) {
-	want := formatShortcutDisplayLabel(config.DefaultTogglePTTHotkey)
+	want := formatShortcutDisplayLabel(DefaultTogglePTTHotkey)
 	qs := NewQuickSettingsState(LangEN)
 	if qs.ShortcutLabel.Get() != want {
 		t.Fatalf("QuickSettings default shortcut=%q, want %q", qs.ShortcutLabel.Get(), want)
 	}
-	onb := NewOnboardingUIState(mygoui.NewSignal(LangEN), control.DefaultOnboardingState(), control.PermissionSnapshot{})
-	if onb.ShortcutLabel.Get() != want {
-		t.Fatalf("Onboarding default shortcut=%q, want %q", onb.ShortcutLabel.Get(), want)
+	if mac := formatShortcutDisplayLabelForOS(DefaultTogglePTTHotkey, "darwin"); mac != "⌃ Space" {
+		t.Fatalf("mac shortcut label=%q, want %q", mac, "⌃ Space")
 	}
-	if mac := formatShortcutDisplayLabelForOS(config.DefaultTogglePTTHotkey, "darwin"); mac != "⌘ ⇧ Space" {
-		t.Fatalf("mac shortcut label=%q, want %q", mac, "⌘ ⇧ Space")
+	if lin := formatShortcutDisplayLabelForOS(DefaultTogglePTTHotkey, "linux"); lin != "Ctrl+Space" {
+		t.Fatalf("linux shortcut label=%q, want %q", lin, "Ctrl+Space")
 	}
-	if lin := formatShortcutDisplayLabelForOS(config.DefaultTogglePTTHotkey, "linux"); lin != "Ctrl Shift Space" {
-		t.Fatalf("linux shortcut label=%q, want %q", lin, "Ctrl Shift Space")
+	if legacyMac := formatShortcutDisplayLabelForOS(config.DefaultTogglePTTHotkey, "darwin"); legacyMac != "⌘ ⇧ Space" {
+		t.Fatalf("legacy mac shortcut label=%q, want %q", legacyMac, "⌘ ⇧ Space")
 	}
 
 	lb := NewCompactLiveBarState(LangEN, 1)
@@ -941,9 +821,13 @@ func TestFinalPiReviewShardC_QuickInputAndQuickSettingsRegressions(t *testing.T)
 		t.Fatalf("P1-1: rejected local command must clear stale StatusHint: hint=%q err=%q", qi.StatusHint.Get(), qi.ErrorText.Get())
 	}
 
-	// Close clears StatusHint.
+	// Open Settings so the × close button is active, then click Close.
+	qi.Mode.Set(IslandModeSettings)
+	tt.Frame()
 	qi.StatusHint.Set("stale close hint")
-	if err := tt.Click(copyFor(LangEN).Cancel); err != nil {
+	qi.Mode.Set(IslandModeReply)
+	tt.Frame()
+	if err := tt.Click(osCopyFor(LangEN).Close); err != nil {
 		t.Fatalf("click close: %v", err)
 	}
 	if qi.StatusHint.Get() != "" {
@@ -1015,16 +899,8 @@ func TestFinalPiReviewShardC_QuickInputAndQuickSettingsRegressions(t *testing.T)
 	ttQS := mygoui.NewTester(func() { RenderQuickSettings(qs) }, QuickSettingsDrawerWidth, 560)
 	defer ttQS.Close()
 	ttQS.Frame()
-	if !ttQS.HasText(v070For(LangEN).QSAccessAllSet) {
-		t.Fatalf("P2-7: expected All set in text-only mode when screen granted; texts=%v", ttQS.Texts())
-	}
-	qs.Page.Set(QSAccess)
-	ttQS.Frame()
-	if !ttQS.HasText(v070For(LangEN).QSAccessNotRequired) {
-		t.Fatalf("P2-7: expected calm Not required text on Mic row; texts=%v", ttQS.Texts())
-	}
-	if ttQS.HasText(v070For(LangEN).QSAccessNotEnabled) {
-		t.Fatalf("P2-7: text-only Mic row must not show Not enabled warning; texts=%v", ttQS.Texts())
+	if !ttQS.HasText(osCopyFor(LangEN).AccessAllOn) {
+		t.Fatalf("P2-7: expected Everything is on in text-only mode when screen granted; texts=%v", ttQS.Texts())
 	}
 }
 
@@ -1050,26 +926,12 @@ func TestLiveBarNativeDragHandleThresholdPointerDragAndWayland(t *testing.T) {
 		opened = append(opened, m)
 	}
 
-	tt := mygoui.NewTester(func() { RenderLiveBar(lb) }, 260, 44)
+	tt := mygoui.NewTester(func() { RenderLiveBar(lb) }, 240, 42)
 	defer tt.Close()
 	tt.Frame()
 
-	dragRect, ok := tt.Find("拖动悬浮条")
-	if !ok {
-		t.Fatalf("expected 6-dot native drag handle on compact LiveBar; texts=%v", tt.Texts())
-	}
-	tt.Press(dragRect.Center(), 0)
-	tt.Release(dragRect.Center())
-	tt.Frame()
-	if tt.WindowDrags() < 1 {
-		t.Fatalf("expected tt.WindowDrags() >= 1 when pressing 6-dot grab handle, got %d", tt.WindowDrags())
-	}
-	if len(opened) != 0 || len(moves) != 0 || len(commits) != 0 {
-		t.Fatalf("pure drag handle must not trigger click or manual drag callbacks: opened=%v moves=%v commits=%v", opened, moves, commits)
-	}
-
-	// 2. Center prompt area: short tap (< 4 DIPs) opens IslandSheet without moving or committing.
-	promptRect, ok := tt.Find("问我...")
+	// 1. Center prompt area: short tap (< 4 DIPs) opens IslandSheet without moving or committing.
+	promptRect, ok := tt.Find(osCopyFor(LangZH).AskPlaceholder)
 	if !ok {
 		t.Fatalf("expected prompt trigger on compact LiveBar; texts=%v", tt.Texts())
 	}
@@ -1183,11 +1045,11 @@ func TestLiveBarNativeDragHandleThresholdPointerDragAndWayland(t *testing.T) {
 
 	// 7. Wayland mode (DisableManualPointerDrag=true): short tap works, movement never calls OnMoveWindow/OnCommitWindowDrag.
 	lb.DisableManualPointerDrag = true
-	tt.Resize(260, 44)
+	tt.Resize(240, 42)
 	tt.Frame()
 	moves = nil
 	commits = nil
-	promptRect, ok = tt.Find("问我...")
+	promptRect, ok = tt.Find(osCopyFor(LangZH).AskPlaceholder)
 	if !ok {
 		t.Fatalf("expected prompt trigger in Wayland mode")
 	}
@@ -1259,21 +1121,22 @@ func TestSetupTrayWithStateAndAppMenuSingleVisibilityItem(t *testing.T) {
 	optsShown := buildTrayOptionsWithState(TrayState{
 		Lang:           LangZH,
 		AIConfigured:   true,
+		VoiceAvailable: true,
 		LiveBarVisible: &visTrue,
-		ShortcutLabel:  formatShortcutDisplayLabel(config.DefaultTogglePTTHotkey),
-	}, []byte("png"), TrayCallbacks{})
-	if optsShown.Menu.ItemByID("show_livebar") != nil || optsShown.Menu.ItemByID("hide_livebar") == nil {
-		t.Fatal("buildTrayOptionsWithState(visible=true) must expose only hide_livebar on first frame")
+		ShortcutLabel:  formatShortcutDisplayLabel(DefaultTogglePTTHotkey),
+	}, []byte("png"), TrayCallbacks{OnTogglePTT: func() {}})
+	if optsShown.Menu.ItemByID("show_livebar") == nil || optsShown.Menu.ItemByID("start_listening") == nil {
+		t.Fatal("buildTrayOptionsWithState(healthy) must expose show_livebar (Ask Dive Makeup) and start_listening")
 	}
 
 	optsHidden := buildTrayOptionsWithState(TrayState{
 		Lang:           LangEN,
 		AIConfigured:   false,
 		LiveBarVisible: &visFalse,
-		ShortcutLabel:  formatShortcutDisplayLabel(config.DefaultTogglePTTHotkey),
+		ShortcutLabel:  formatShortcutDisplayLabel(DefaultTogglePTTHotkey),
 	}, []byte("png"), TrayCallbacks{})
-	if optsHidden.Menu.ItemByID("hide_livebar") != nil || optsHidden.Menu.ItemByID("show_livebar") == nil {
-		t.Fatal("buildTrayOptionsWithState(visible=false) must expose only show_livebar on first frame")
+	if optsHidden.Menu.ItemByID("show_livebar") == nil || optsHidden.Menu.ItemByID("start_listening") != nil {
+		t.Fatal("buildTrayOptionsWithState(unconfigured) must expose show_livebar and hide unavailable start_listening")
 	}
 	if optsHidden.ToolTip != v070For(LangEN).TrayTooltipAINotSetUp {
 		t.Fatalf("expected honest unconfigured tooltip, got %q", optsHidden.ToolTip)

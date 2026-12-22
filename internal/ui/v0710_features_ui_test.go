@@ -122,35 +122,31 @@ func TestV0710_SingleWindowLockUIAndLocalCommands(t *testing.T) {
 		}
 	}
 
-	// Verify LiveBar compact badge widens and renders locked app label.
+	// Opensky v0.9.9 resting compact LiveBar stays strictly 240x42 (zero resting mode/lock badge clutter);
+	// One window only toggle lives inside Settings -> More (item #4).
 	mygoui.TakeTurn(t)
 	lb := NewCompactLiveBarState(LangZH, 1)
 	lb.LauncherConnected.Set(true)
 	lb.ExecMode.Set(true)
-	baseW, _ := lb.DesiredSize()
+	baseW, baseH := lb.DesiredSize()
 	lb.SingleWin.Set(true)
 	lb.LockedAppLabel.Set("Safari")
-	lockedW, _ := lb.DesiredSize()
-	if lockedW <= baseW {
-		t.Fatalf("expected compact LiveBar to widen when SingleWin=true: base=%d locked=%d", baseW, lockedW)
-	}
-	tt := mygoui.NewTester(func() { RenderLiveBar(lb) }, float32(lockedW), liveBarCompactHeight)
-	defer tt.Close()
-	tt.Frame()
-	if !tt.HasText("仅限 Safari") {
-		t.Fatalf("expected LiveBar lock badge %q, texts=%v", "仅限 Safari", tt.Texts())
+	lockedW, lockedH := lb.DesiredSize()
+	if baseW != 240 || baseH != 42 || lockedW != 240 || lockedH != 42 {
+		t.Fatalf("expected resting compact LiveBar to remain 240x42 with SingleWin=true: base=%dx%d locked=%dx%d", baseW, baseH, lockedW, lockedH)
 	}
 
-	// Verify QuickSettings root renders One window only toggle and invokes callback.
+	// Verify QuickSettings More subpage renders One window only toggle and invokes callback.
 	if !buildflags.DisableControlledExecution {
 		qs := NewQuickSettingsState(LangEN)
+		qs.Page.Set(QSMore)
 		var gotLock bool
 		qs.OnToggleWindowLock = func(enabled bool) { gotLock = enabled }
-		qt := mygoui.NewTester(func() { RenderQuickSettings(qs) }, QuickSettingsDrawerWidth, 660)
+		qt := mygoui.NewTester(func() { RenderQuickSettings(qs) }, QuickSettingsDrawerWidth, 720)
 		defer qt.Close()
 		qt.Frame()
 		if !qt.HasText("One window only") {
-			t.Fatalf("QSRoot missing One window only toggle; texts=%v", qt.Texts())
+			t.Fatalf("QSMore missing One window only toggle; texts=%v", qt.Texts())
 		}
 		if err := qt.Click("One window only"); err != nil {
 			t.Fatalf("click One window only switch: %v", err)
@@ -206,7 +202,7 @@ func TestV0710_SelfCheck5RowsReadOnlyAcrossLocales(t *testing.T) {
 		t.Fatalf("expected AllOK=true when no warn rows, got %+v", rep.Rows)
 	}
 
-	// Render inside QSAccess (compact) in Chinese and verify all 5 labels appear.
+	// Render QSAccess in Chinese, click Check my computer -> QSChecks, and verify all 5 rows appear.
 	depsZH := deps
 	depsZH.Lang = LangZH
 	repZH := RunSelfCheck5(context.Background(), depsZH)
@@ -217,9 +213,19 @@ func TestV0710_SelfCheck5RowsReadOnlyAcrossLocales(t *testing.T) {
 	tt := mygoui.NewTester(func() { RenderQuickSettings(qs) }, QuickSettingsDrawerWidth, 560)
 	defer tt.Close()
 	tt.Frame()
-	for _, want := range []string{"检测我的电脑", "屏幕采集", "显示器拓扑", "窗口焦点与无障碍", "键鼠与接管监控", "麦克风与语音", "纯文字模式"} {
+	if !tt.HasText("检查我的电脑") {
+		t.Fatalf("QSAccess missing %q; texts=%v", "检查我的电脑", tt.Texts())
+	}
+	if err := tt.Click("检查我的电脑"); err != nil {
+		t.Fatalf("click 检查我的电脑: %v", err)
+	}
+	tt.Frame()
+	if qs.Page.Peek() != QSChecks {
+		t.Fatalf("expected navigation to QSChecks, got %v", qs.Page.Peek())
+	}
+	for _, want := range []string{"电脑自检", "屏幕采集", "显示器拓扑", "窗口焦点与无障碍", "键鼠与接管监控", "麦克风与语音", "纯文字模式"} {
 		if !tt.HasText(want) {
-			t.Fatalf("QSAccess missing %q; texts=%v", want, tt.Texts())
+			t.Fatalf("QSChecks missing %q; texts=%v", want, tt.Texts())
 		}
 	}
 }
@@ -268,7 +274,7 @@ func TestV0710_MCPQuickCopyTrayCostAndOpenAITierFallback(t *testing.T) {
 		}
 	}
 
-	// Verify Tray cost readout and tooltip.
+	// Verify localized compact cost formatting and Opensky dynamic tray menu (no disabled session_cost clutter).
 	tr := telemetry.NewCostTracker()
 	unknownCompact := tr.FormatCompact(v0710Label(LangZH, "cost_unknown"))
 	if !strings.HasPrefix(unknownCompact, "未知") {
@@ -282,14 +288,10 @@ func TestV0710_MCPQuickCopyTrayCostAndOpenAITierFallback(t *testing.T) {
 	if menu == nil {
 		t.Fatal("expected non-nil tray menu")
 	}
-	foundCost := false
 	for _, it := range menu.Items() {
-		if it.ID == "session_cost" && strings.Contains(it.Label, "~$0.014") {
-			foundCost = true
+		if it.Disabled {
+			t.Fatalf("dynamic Opensky tray must hide disabled items, found id=%q label=%q", it.ID, it.Label)
 		}
-	}
-	if !foundCost {
-		t.Fatal("expected read-only session_cost item in tray menu")
 	}
 
 	// Verify OpenAI Priority tier + Fallback model/cooldown round-trip through SettingsState.BuildConfig.

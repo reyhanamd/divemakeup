@@ -16,13 +16,13 @@ import (
 )
 
 const (
-	liveBarCompactWidth     = 260
-	liveBarCompactExecWidth = 328
+	liveBarCompactWidth     = osBarIdleWidth // 240px exact Opensky v0.9.9 resting Bar width (bar.jpg)
+	liveBarCompactExecWidth = osBarIdleWidth // Zero resting badge clutter on idle capsule
 	liveBarSingleWinExtraW  = 86
-	liveBarCompactHeight    = 44
-	liveBarMiniSize         = 44
+	liveBarCompactHeight    = osBarHeight // 42px exact Opensky v0.9.9 Bar height
+	liveBarMiniSize         = osBarHeight // 42px collapsed orb size
 	liveBarWindowWidth      = 520
-	liveBarCompactH         = 66 // 6px soft shadow breathing + 54px crisp single-row Liquid Glass capsule + 6px
+	liveBarCompactH         = 66 // 6px soft shadow breathing + 54px legacy capsule + 6px
 	liveBarBannerExtraH     = 78
 	liveBarConsentH         = 160 // Fits Consent title + 2-line warning + 2 action buttons + card padding & shadow
 	liveBarPermBannerH      = 196 // Fits macOS permission banner title + 2-line desc + up to 2 wrapped button rows + shadow
@@ -215,38 +215,49 @@ func (s *pointerWindowDragSession) IsDragging() bool {
 // LiveBarState holds reactive Signals for Dive Makeup's single-row Liquid Glass floating capsule.
 // All Signal mutations MUST occur on the LiveBar UI thread (marshal background events via UIDispatcher).
 type LiveBarState struct {
-	Lang                     *ui.Signal[Language]
-	Theme                    *ui.Signal[ThemeMode]
-	ReduceMotion             *ui.Signal[bool]
-	CompactIsland            *ui.Signal[bool]
-	CollapsedMini            *ui.Signal[bool]
-	Busy                     *ui.Signal[bool]
-	Speaking                 *ui.Signal[bool]
-	OrbOverride              *ui.Signal[OrbState]
-	MicRMS                   *ui.Signal[float32]
-	Hovered                  *ui.Signal[bool]
-	Listening                *ui.Signal[bool]
-	VoiceConnecting          *ui.Signal[bool]
-	VoiceTranscribing        *ui.Signal[bool]
-	SingleWin                *ui.Signal[bool]
-	LockedAppLabel           *ui.Signal[string]
-	MenuOpen                 *ui.Signal[bool]
-	StatusText               *ui.Signal[string]
-	Phase                    *ui.Signal[control.SessionPhase]
-	Epoch                    *ui.Signal[uint64]
-	ActiveIssue              *ui.Signal[*control.Issue]
-	LauncherConnected        *ui.Signal[bool]
-	ExecMode                 *ui.Signal[bool]
-	ApprovalTier             *ui.Signal[string]
-	ExecPermNeeded           *ui.Signal[string]
-	ExecStarting             *ui.Signal[bool]
-	ExecTaskActive           *ui.Signal[bool]
-	ExecTaskStage            *ui.Signal[string]
-	ConsentPending           *ui.Signal[bool]
-	AIConsentPending         *ui.Signal[*[]ThirdPartyAIProviderInfo]
-	ExecStatusHint           *ui.Signal[string]
-	TranscriptText           *ui.Signal[string]
-	ActiveSkill              *ui.Signal[*SkillRunStatus]
+	Lang              *ui.Signal[Language]
+	Theme             *ui.Signal[ThemeMode]
+	ReduceMotion      *ui.Signal[bool]
+	CompactIsland     *ui.Signal[bool]
+	CollapsedMini     *ui.Signal[bool]
+	Busy              *ui.Signal[bool]
+	Speaking          *ui.Signal[bool]
+	OrbOverride       *ui.Signal[OrbState]
+	MicRMS            *ui.Signal[float32]
+	Hovered           *ui.Signal[bool]
+	Listening         *ui.Signal[bool]
+	VoiceConnecting   *ui.Signal[bool]
+	VoiceTranscribing *ui.Signal[bool]
+	SingleWin         *ui.Signal[bool]
+	LockedAppLabel    *ui.Signal[string]
+	MenuOpen          *ui.Signal[bool]
+	StatusText        *ui.Signal[string]
+	Phase             *ui.Signal[control.SessionPhase]
+	Epoch             *ui.Signal[uint64]
+	ActiveIssue       *ui.Signal[*control.Issue]
+	LauncherConnected *ui.Signal[bool]
+	ExecMode          *ui.Signal[bool]
+	ApprovalTier      *ui.Signal[string]
+	ExecPermNeeded    *ui.Signal[string]
+	ExecStarting      *ui.Signal[bool]
+	ExecTaskActive    *ui.Signal[bool]
+	ExecTaskStage     *ui.Signal[string]
+	ConsentPending    *ui.Signal[bool]
+	AIConsentPending  *ui.Signal[*[]ThirdPartyAIProviderInfo]
+	ExecStatusHint    *ui.Signal[string]
+	TranscriptText    *ui.Signal[string]
+	ActiveSkill       *ui.Signal[*SkillRunStatus]
+	// Opensky v0.9.9 11-state Night-Blue Bar signals (all optional/nil-safe).
+	RecordingActive          *ui.Signal[bool]
+	RecordingElapsedSec      *ui.Signal[int]
+	RecordingTotalSec        *ui.Signal[int]
+	PausedTakeover           *ui.Signal[bool]
+	WaitingForUser           *ui.Signal[bool]
+	MissedUtterance          *ui.Signal[bool]
+	NumbersActive            *ui.Signal[bool]
+	LearningSteps            *ui.Signal[int]
+	DoneNotice               *ui.Signal[string]
+	OnCarryOn                func()
 	OnSkillNextStep          func()
 	OnSkillStop              func()
 	OnTogglePTT              func(listening bool)
@@ -328,38 +339,47 @@ func NewLiveBarStateWithLang(langSig *ui.Signal[Language], initialEpoch uint64) 
 	}
 	c := copyFor(langSig.Get())
 	st := &LiveBarState{
-		Lang:              langSig,
-		Theme:             ui.NewSignal(ThemeLight),
-		ReduceMotion:      ui.NewSignal(false),
-		CompactIsland:     ui.NewSignal(false),
-		CollapsedMini:     ui.NewSignal(false),
-		Busy:              ui.NewSignal(false),
-		Speaking:          ui.NewSignal(false),
-		OrbOverride:       ui.NewSignal(OrbIdle),
-		MicRMS:            ui.NewSignal(float32(0)),
-		Hovered:           ui.NewSignal(false),
-		Listening:         ui.NewSignal(false),
-		VoiceConnecting:   ui.NewSignal(false),
-		VoiceTranscribing: ui.NewSignal(false),
-		SingleWin:         ui.NewSignal(false),
-		LockedAppLabel:    ui.NewSignal(""),
-		MenuOpen:          ui.NewSignal(false),
-		StatusText:        ui.NewSignal(c.ModeTutor),
-		Phase:             ui.NewSignal(control.SessionPhaseActive),
-		Epoch:             ui.NewSignal(initialEpoch),
-		ActiveIssue:       ui.NewSignal[*control.Issue](nil),
-		LauncherConnected: ui.NewSignal(false),
-		ExecMode:          ui.NewSignal(false),
-		ApprovalTier:      ui.NewSignal("relaxed_safe"),
-		ExecPermNeeded:    ui.NewSignal(""),
-		ExecStarting:      ui.NewSignal(false),
-		ExecTaskActive:    ui.NewSignal(false),
-		ExecTaskStage:     ui.NewSignal(""),
-		ConsentPending:    ui.NewSignal(false),
-		AIConsentPending:  ui.NewSignal[*[]ThirdPartyAIProviderInfo](nil),
-		ExecStatusHint:    ui.NewSignal(""),
-		TranscriptText:    ui.NewSignal(""),
-		ActiveSkill:       ui.NewSignal[*SkillRunStatus](nil),
+		Lang:                langSig,
+		Theme:               ui.NewSignal(ThemeLight),
+		ReduceMotion:        ui.NewSignal(false),
+		CompactIsland:       ui.NewSignal(false),
+		CollapsedMini:       ui.NewSignal(false),
+		Busy:                ui.NewSignal(false),
+		Speaking:            ui.NewSignal(false),
+		OrbOverride:         ui.NewSignal(OrbIdle),
+		MicRMS:              ui.NewSignal(float32(0)),
+		Hovered:             ui.NewSignal(false),
+		Listening:           ui.NewSignal(false),
+		VoiceConnecting:     ui.NewSignal(false),
+		VoiceTranscribing:   ui.NewSignal(false),
+		SingleWin:           ui.NewSignal(false),
+		LockedAppLabel:      ui.NewSignal(""),
+		MenuOpen:            ui.NewSignal(false),
+		StatusText:          ui.NewSignal(c.ModeTutor),
+		Phase:               ui.NewSignal(control.SessionPhaseActive),
+		Epoch:               ui.NewSignal(initialEpoch),
+		ActiveIssue:         ui.NewSignal[*control.Issue](nil),
+		LauncherConnected:   ui.NewSignal(false),
+		ExecMode:            ui.NewSignal(false),
+		ApprovalTier:        ui.NewSignal("relaxed_safe"),
+		ExecPermNeeded:      ui.NewSignal(""),
+		ExecStarting:        ui.NewSignal(false),
+		ExecTaskActive:      ui.NewSignal(false),
+		ExecTaskStage:       ui.NewSignal(""),
+		ConsentPending:      ui.NewSignal(false),
+		AIConsentPending:    ui.NewSignal[*[]ThirdPartyAIProviderInfo](nil),
+		ExecStatusHint:      ui.NewSignal(""),
+		TranscriptText:      ui.NewSignal(""),
+		ActiveSkill:         ui.NewSignal[*SkillRunStatus](nil),
+		RecordingActive:     ui.NewSignal(false),
+		RecordingElapsedSec: ui.NewSignal(0),
+		RecordingTotalSec:   ui.NewSignal(10),
+		PausedTakeover:      ui.NewSignal(false),
+		WaitingForUser:      ui.NewSignal(false),
+		MissedUtterance:     ui.NewSignal(false),
+		NumbersActive:       ui.NewSignal(false),
+		LearningSteps:       ui.NewSignal(0),
+		DoneNotice:          ui.NewSignal(""),
 	}
 	st.dragSession = newPointerWindowDragSession(st)
 	return st
@@ -731,8 +751,59 @@ func (st *LiveBarState) extraLayersHeight() int {
 	return h
 }
 
+func (st *LiveBarState) compactActiveStateWidth() int {
+	// Opensky v0.9.9: 240x42 idle, up to <=400x42 for active states (Listening, Working, Waiting,
+	// Recording, Paused, Done, Missed, Numbers, Learn workflow).
+	isRec := st.RecordingActive != nil && st.RecordingActive.Get()
+	isPaused := st.PausedTakeover != nil && st.PausedTakeover.Get()
+	isWaiting := st.WaitingForUser != nil && st.WaitingForUser.Get()
+	isMissed := st.MissedUtterance != nil && st.MissedUtterance.Get()
+	isLearn := st.LearningSteps != nil && st.LearningSteps.Get() > 0
+	isDone := st.DoneNotice != nil && strings.TrimSpace(st.DoneNotice.Get()) != ""
+	isNumbers := st.NumbersActive != nil && st.NumbersActive.Get()
+	isListen := (st.Listening != nil && st.Listening.Get()) || (st.VoiceConnecting != nil && st.VoiceConnecting.Get())
+	isBusy := (st.Busy != nil && st.Busy.Get()) || (st.Speaking != nil && st.Speaking.Get()) ||
+		(st.VoiceTranscribing != nil && st.VoiceTranscribing.Get()) ||
+		(st.ExecTaskActive != nil && st.ExecTaskActive.Get())
+
+	switch {
+	case isRec:
+		return 308
+	case isPaused:
+		return 320
+	case isWaiting:
+		return 300
+	case isLearn:
+		return 280
+	case isMissed:
+		return 300
+	case isDone:
+		return min(osBarStateMaxWidth, max(osBarIdleWidth, 260))
+	case isListen:
+		return 248
+	case isBusy:
+		stage := ""
+		if st.ExecTaskStage != nil {
+			stage = strings.TrimSpace(st.ExecTaskStage.Get())
+		}
+		est := 120 + len([]rune(stage))*9
+		if est < 248 {
+			est = 248
+		}
+		if est > osBarStateMaxWidth {
+			est = osBarStateMaxWidth
+		}
+		return est
+	case isNumbers:
+		return 248
+	default:
+		return osBarIdleWidth
+	}
+}
+
 // DesiredSize returns the exact tight (width, height) for the LiveBar window across
-// compact 260×44 island, 44×44 mini-orb, legacy 520×66 bar, and expanded banner states.
+// Opensky v0.9.9 240x42 Night-Blue idle Bar (<=400x42 active state), 42x42 mini-orb,
+// legacy 520x66 bar, and expanded banner states.
 func (st *LiveBarState) DesiredSize() (int, int) {
 	if st == nil {
 		return liveBarWindowWidth, liveBarCompactH
@@ -745,14 +816,7 @@ func (st *LiveBarState) DesiredSize() (int, int) {
 		if st.CollapsedMini != nil && st.CollapsedMini.Get() {
 			return liveBarMiniSize, liveBarMiniSize
 		}
-		w := liveBarCompactWidth
-		if st.showExecModeBadge() {
-			w = liveBarCompactExecWidth
-		}
-		if st.SingleWin != nil && st.SingleWin.Get() {
-			w += liveBarSingleWinExtraW
-		}
-		return w, liveBarCompactHeight
+		return st.compactActiveStateWidth(), liveBarCompactHeight
 	}
 	return liveBarWindowWidth, liveBarCompactH + extra
 }
@@ -1019,7 +1083,8 @@ func RenderLiveBar(state *LiveBarState) {
 			ctx.OpenURL(target)
 		}
 	}
-	barRadius := PlatformBarRadius()
+	osRad := osBarCornerRadius()
+	_ = osRad
 	compactModeFn := func() bool {
 		return state.CompactIsland != nil && state.CompactIsland.Get()
 	}
@@ -1080,9 +1145,10 @@ func RenderLiveBar(state *LiveBarState) {
 	}
 
 	ui.Column().Style(rootStyle).Children(func() {
-		// 1. Primary Floating Capsule (260×44 compact island / 44×44 mini-orb, or legacy 520×54 pill).
+		// 1. Primary Floating Capsule (Opensky v0.9.9 240x42 Night-Blue single-object Bar / 42x42 mini-orb, or legacy 520x54 pill).
 		ui.Dynamic(func() {
 			if compactModeFn() {
+				osRad := osBarCornerRadius()
 				mini := state.CollapsedMini != nil && state.CollapsedMini.Get()
 				if mini {
 					expandLbl := func() string {
@@ -1092,33 +1158,29 @@ func RenderLiveBar(state *LiveBarState) {
 						dragLbl := func() string {
 							return v071Label(state.Lang.Get(), "drag_floating_bar")
 						}
-						// Wayland: outer 44×44 ring provides pure native .DragWindow() (zero click/pointer);
-						// inner 30×30 orb hit target provides pure .OnClick() expand (AST-separated nodes).
+						// Wayland: outer ring provides pure native .DragWindow(); inner badge clicks to expand.
 						ui.Box().Style(
 							s.Width(liveBarMiniSize),
 							s.Height(liveBarMiniSize),
-							s.Radius(999),
+							s.Radius(osRad),
 							s.Align(s.Center),
 							s.Justify(s.Center),
-							s.Background(tokGlassSurface),
-							s.BorderWidth(1),
-							s.BorderColor(tokGlassOuterRim),
-							s.Shadow(shadowFloating, shadowGlassRim),
+							s.Shadow(osShadowSurface),
 							s.Cursor(s.CursorGrab),
-						).Material(glacierIslandMaterial(true)).Label(dragLbl).DragWindow().Children(func() {
+						).Draw(func(p *ui.Painter, r ui.Rect) {
+							osPaintNightBlueSurface(p, r, osRad, false)
+						}).Label(dragLbl).DragWindow().Children(func() {
 							ui.Box().Style(
-								s.Width(30),
-								s.Height(30),
-								s.Radius(999),
-								s.Align(s.Center),
-								s.Justify(s.Center),
+								s.Width(osLogoBadgeSize),
+								s.Height(osLogoBadgeSize),
+								s.Radius(osActiveRadii().Control),
 								s.Cursor(s.CursorPointer),
-							).Label(expandLbl).OnClick(func() {
+							).Draw(func(p *ui.Painter, r ui.Rect) {
+								osPaintMountainLogoBadge(p, r, osActiveRadii().Control)
+							}).Label(expandLbl).OnClick(func() {
 								if state.CollapsedMini != nil {
 									state.CollapsedMini.Set(false)
 								}
-							}).Children(func() {
-								RenderGlacierOrb(26, state.currentOrbState, reduceFn)
 							})
 						})
 						return
@@ -1126,148 +1188,140 @@ func RenderLiveBar(state *LiveBarState) {
 					ui.Box().Style(
 						s.Width(liveBarMiniSize),
 						s.Height(liveBarMiniSize),
-						s.Radius(999),
+						s.Radius(osRad),
 						s.Align(s.Center),
 						s.Justify(s.Center),
-						s.Background(tokGlassSurface),
-						s.BorderWidth(1),
-						s.BorderColor(tokGlassOuterRim),
-						s.Shadow(shadowFloating, shadowGlassRim),
+						s.Shadow(osShadowSurface),
 						s.Cursor(s.CursorPointer),
-					).Material(glacierIslandMaterial(true)).Label(expandLbl).OnPointer(func(ev ui.PointerEvent) {
+					).Draw(func(p *ui.Painter, r ui.Rect) {
+						osPaintNightBlueSurface(p, r, osRad, false)
+					}).Label(expandLbl).OnPointer(func(ev ui.PointerEvent) {
 						state.ensureDragSession().HandlePointer(ev, func() {
 							if state.CollapsedMini != nil {
 								state.CollapsedMini.Set(false)
 							}
 						})
 					}).Children(func() {
-						RenderGlacierOrb(32, state.currentOrbState, reduceFn)
+						ui.Box().Style(
+							s.Width(osLogoBadgeSize),
+							s.Height(osLogoBadgeSize),
+							s.NoShrink(true),
+						).Draw(func(p *ui.Painter, r ui.Rect) {
+							osPaintMountainLogoBadge(p, r, osActiveRadii().Control)
+						})
 					})
 					return
 				}
 
 				gearFocused := ui.NewSignal(false)
-				collapseLbl := func() string {
-					return v071Label(state.Lang.Get(), "collapse_mini_orb")
+				lang := state.Lang.Get()
+				oc := osCopyFor(lang)
+				isRec := state.RecordingActive != nil && state.RecordingActive.Get()
+				isPaused := state.PausedTakeover != nil && state.PausedTakeover.Get()
+				isWaiting := state.WaitingForUser != nil && state.WaitingForUser.Get()
+				isMissed := state.MissedUtterance != nil && state.MissedUtterance.Get()
+				learnSteps := 0
+				if state.LearningSteps != nil {
+					learnSteps = state.LearningSteps.Get()
 				}
-				promptLbl := func() string {
-					return v071Label(state.Lang.Get(), "ask_placeholder")
+				isLearn := learnSteps > 0
+				doneTxt := ""
+				if state.DoneNotice != nil {
+					doneTxt = strings.TrimSpace(state.DoneNotice.Get())
 				}
-				promptTextFn := func() string {
-					lang := state.Lang.Get()
-					if voiceConnectingFn() {
-						return v0711Label(lang, "voice_preparing")
+				isDone := doneTxt != ""
+				isNumbers := state.NumbersActive != nil && state.NumbersActive.Get()
+				isListening := voiceActiveFn()
+				isWorking := !isRec && !isPaused && !isWaiting && !isLearn && !isListening && compactBusyFn()
+				showStopCircle := isRec || isWaiting || isLearn || isListening || isWorking
+
+				collapseLbl := func() string { return v071Label(state.Lang.Get(), "collapse_mini_orb") }
+				dragLbl := func() string { return v071Label(state.Lang.Get(), "drag_floating_bar") }
+				promptLbl := func() string { return osCopyFor(state.Lang.Get()).AskPlaceholder }
+				gearLbl := func() string { return v071Label(state.Lang.Get(), "quick_settings_btn") }
+
+				barW := state.compactActiveStateWidth()
+				stopAction := func() {
+					if state.MenuOpen != nil {
+						state.MenuOpen.Set(false)
 					}
-					if state.Listening != nil && state.Listening.Get() {
-						return copyFor(lang).PTTListening
+					if state.VoiceTranscribing != nil && state.VoiceTranscribing.Get() {
+						state.VoiceTranscribing.Set(false)
 					}
-					if voiceTranscribingFn() {
-						return v0711Label(lang, "voice_transcribing")
+					if state.ExecTaskActive != nil && state.ExecTaskActive.Get() && state.OnCancelExecTask != nil {
+						state.OnCancelExecTask()
+						return
 					}
-					if state.ExecTaskActive != nil && state.ExecTaskActive.Get() {
-						if state.ExecTaskStage != nil {
-							if stage := strings.TrimSpace(state.ExecTaskStage.Get()); stage != "" {
-								return stage
-							}
-						}
+					if state.OnInterrupt != nil {
+						state.OnInterrupt()
+						return
 					}
-					phase := state.Phase.Get()
-					if phase == control.SessionPhasePaused || phase == control.SessionPhaseStopped || phase == control.SessionPhaseStoppedForSafety {
-						return state.StatusText.Get()
+					if state.OnStop != nil {
+						state.OnStop()
 					}
-					if state.ExecMode != nil && state.ExecMode.Get() {
-						return state.StatusText.Get()
-					}
-					return promptLbl()
-				}
-				gearLbl := func() string {
-					return v071Label(state.Lang.Get(), "quick_settings_btn")
 				}
 
-				dragLbl := func() string {
-					return v071Label(state.Lang.Get(), "drag_floating_bar")
-				}
-				showBadge := state.showExecModeBadge()
-				singleWinOn := state.SingleWin != nil && state.SingleWin.Get()
-				compactW := liveBarCompactWidth
-				if showBadge {
-					compactW = liveBarCompactExecWidth
-				}
-				if singleWinOn {
-					compactW += liveBarSingleWinExtraW
-				}
-				ui.Row().DragWindow().Style(
-					s.Width(compactW),
-					s.Height(liveBarCompactHeight),
-					s.Padding(s.Pad(0, 6, 0, 6)),
-					s.Gap(5),
+				ui.Row().Style(
+					s.Width(barW),
+					s.Height(osBarHeight),
+					s.Padding(s.Pad(0, 6, 0, 7)),
+					s.Gap(9),
 					s.Align(s.Center),
-					s.Radius(barRadius),
-					s.Background(tokGlassSurface),
-					s.BorderWidth(1),
-					s.BorderColor(tokGlassOuterRim),
-					s.Shadow(shadowFloating, shadowGlassRim),
-				).Material(glacierIslandMaterial(true)).OnHover(func(in bool) {
+					s.Radius(osRad),
+					s.Shadow(osShadowSurface),
+				).Draw(func(p *ui.Painter, r ui.Rect) {
+					osPaintNightBlueSurface(p, r, osRad, false)
+				}).OnHover(func(in bool) {
 					if state.Hovered != nil {
 						state.Hovered.Set(in)
 					}
 				}).Children(func() {
-					// Subtle 6-dot native window drag handle (pure .DragWindow(), zero click/pointer).
-					ui.Box().Style(
-						s.Width(12),
-						s.Height(28),
-						s.NoShrink(true),
-						s.Align(s.Center),
-						s.Justify(s.Center),
-						s.Cursor(s.CursorGrab),
-					).Label(dragLbl).DragWindow().Draw(func(p *ui.Painter, r ui.Rect) {
-						if p == nil || r.Empty() {
-							return
-						}
-						dotColor := s.RGBA(100, 116, 139, 0.45)
-						if state.Theme != nil && state.Theme.Get() == ThemeDark {
-							dotColor = s.RGBA(203, 213, 225, 0.42)
-						}
-						cx := r.X + r.W*0.5
-						cy := r.Y + r.H*0.5
-						for _, ox := range []float32{-3, 1} {
-							for _, oy := range []float32{-6, -1, 4} {
-								p.Fill(ui.Rect{X: cx + ox, Y: cy + oy, W: 2, H: 2}, dotColor, 1)
-							}
-						}
-					})
-
-					// Left Mascot Orb: toggles 260×44 <-> 44×44 mini-orb.
-					ui.Box().Style(
-						s.Width(30),
-						s.Height(30),
-						s.Radius(999),
-						s.NoShrink(true),
-						s.Align(s.Center),
-						s.Justify(s.Center),
-						s.Cursor(s.CursorPointer),
-					).Label(collapseLbl).OnClick(func() {
-						if state.CollapsedMini != nil {
-							state.CollapsedMini.Set(true)
-						}
-					}).Children(func() {
-						RenderGlacierOrb(26, state.currentOrbState, reduceFn)
-					})
-
-					if showBadge {
-						renderExecModePillBadge(state.Lang, state.ExecMode, state.ApprovalTier, state.OnQuickToggleExec)
-					}
-					if singleWinOn {
-						renderWindowLockPillBadge(state.Lang, state.LockedAppLabel, func() {
-							openSheet(IslandModeSettings)
+					// Left 28x28 rounded blue mountain-arrow badge (drag handle / click to collapse).
+					if state.DisableManualPointerDrag {
+						// Wayland: outer node owns pure .DragWindow(), inner node owns pure .OnClick().
+						ui.Box().Style(
+							s.Width(osLogoBadgeSize),
+							s.Height(osLogoBadgeSize),
+							s.NoShrink(true),
+							s.Align(s.Center),
+							s.Justify(s.Center),
+							s.Cursor(s.CursorGrab),
+						).Draw(func(p *ui.Painter, r ui.Rect) {
+							osPaintMountainLogoBadge(p, r, osActiveRadii().Control)
+						}).Label(dragLbl).DragWindow().Children(func() {
+							ui.Box().Style(
+								s.Width(20),
+								s.Height(20),
+								s.Cursor(s.CursorPointer),
+							).Label(collapseLbl).OnClick(func() {
+								if state.CollapsedMini != nil {
+									state.CollapsedMini.Set(true)
+								}
+							})
+						})
+					} else {
+						ui.Box().Style(
+							s.Width(osLogoBadgeSize),
+							s.Height(osLogoBadgeSize),
+							s.NoShrink(true),
+							s.Cursor(s.CursorGrab),
+						).Draw(func(p *ui.Painter, r ui.Rect) {
+							osPaintMountainLogoBadge(p, r, osActiveRadii().Control)
+						}).Label(collapseLbl).OnPointer(func(ev ui.PointerEvent) {
+							state.ensureDragSession().HandlePointer(ev, func() {
+								if state.CollapsedMini != nil {
+									state.CollapsedMini.Set(true)
+								}
+							})
 						})
 					}
 
-					// Center prompt trigger (thresholded manual drag >= 4 DIP; short tap opens IslandSheet).
+					// Center Grow(1) content slot — hover gear sits strictly INSIDE this slot so the
+					// right-hand 30x30 action button NEVER shifts coordinates (BAR-1).
 					ui.Row().Style(
 						s.Grow(1),
 						s.MinWidth(0),
-						s.Height(32),
+						s.Height(30),
 						s.Gap(6),
 						s.Align(s.Center),
 						s.Cursor(s.CursorPointer),
@@ -1276,111 +1330,220 @@ func RenderLiveBar(state *LiveBarState) {
 							openSheet(IslandModePrompt)
 						})
 					}).Children(func() {
-						ui.Show(func() bool {
-							return state.Listening != nil && state.Listening.Get() && !voiceConnectingFn()
-						}, func() {
-							RenderVoiceWaveWithRMS(func() bool { return state.Listening.Get() && !voiceConnectingFn() }, micRMSFn, reduceFn)
-						})
-						ui.Text(promptTextFn).Style(
-							s.FontSize(CaptionFontSize),
-							s.FontWeight(s.Medium),
-							s.TextColor(tokInkSecondary),
-							s.NoWrap(true),
-							s.MaxLines(1),
-						)
-						ui.Spacer()
-					})
-
-					// Subtle gear button (visible on hover or keyboard Tab focus; always keyboard-accessible).
-					ui.Box().Style(
-						s.Width(24),
-						s.Height(24),
-						s.Radius(999),
-						s.NoShrink(true),
-						s.Align(s.Center),
-						s.Justify(s.Center),
-						s.Opacity(func() float32 {
-							if (state.Hovered != nil && state.Hovered.Get()) || gearFocused.Get() {
-								return 1
+						switch {
+						case isRec:
+							elapsed := 0
+							total := 10
+							if state.RecordingElapsedSec != nil {
+								elapsed = state.RecordingElapsedSec.Get()
 							}
-							return 0
-						}),
-						s.Cursor(s.CursorPointer),
-						s.Hover(s.Background(tokSurfaceHover)),
-					).Label(gearLbl).OnFocus(func(focused bool) {
-						gearFocused.Set(focused)
-					}).OnClick(func() {
-						openSheet(IslandModeSettings)
-					}).Children(func() {
-						ui.Icon(qsGearIconSVG).Style(s.Width(14), s.Height(14), s.TextColor(tokInkSecondary))
+							if state.RecordingTotalSec != nil && state.RecordingTotalSec.Get() > 0 {
+								total = state.RecordingTotalSec.Get()
+							}
+							// ONLY red #ff8d85 dot in the entire app (bar-recording.jpg).
+							ui.Box().Style(s.Width(10), s.Height(10), s.Radius(5), s.Background(osStop), s.NoShrink(true))
+							ui.Text(fmt.Sprintf(oc.RecordingFmt, formatRecordingClock(elapsed, total), formatRecordingClock(total, total))).Style(
+								s.FontSize(osFontLabel),
+								s.FontWeight(s.Medium),
+								s.TextColor(osText),
+								s.NoWrap(true),
+								s.MaxLines(1),
+							)
+							ui.Spacer()
+						case isPaused:
+							ui.Text(oc.PausedTookOver).Style(
+								s.FontSize(osFontLabel),
+								s.FontWeight(s.Medium),
+								s.TextColor(osText),
+								s.NoWrap(true),
+								s.MaxLines(1),
+							)
+							ui.Spacer()
+						case isWaiting:
+							ui.Text(oc.WaitingForYou).Style(
+								s.FontSize(osFontLabel),
+								s.FontWeight(s.Medium),
+								s.TextColor(osText2),
+								s.NoWrap(true),
+								s.MaxLines(1),
+							)
+							ui.Spacer()
+							RenderMountainWave(osWaveWaitW, osWaveWaitH, func() bool { return true }, micRMSFn, reduceFn)
+						case isLearn:
+							ui.Text(fmt.Sprintf(oc.LearningFmt, learnSteps)).Style(
+								s.FontSize(osFontLabel),
+								s.FontWeight(s.Medium),
+								s.TextColor(osText),
+								s.NoWrap(true),
+								s.MaxLines(1),
+							)
+							ui.Spacer()
+						case isListening:
+							ui.Spacer()
+							RenderMountainWave(osWaveListenW, osWaveListenH, voiceActiveFn, micRMSFn, reduceFn)
+							ui.Spacer()
+						case isWorking:
+							// BAR-2: show sanitized action stage ONLY — never echo typed text or secrets.
+							stage := oc.Ready
+							if state.ExecTaskStage != nil {
+								if custom := strings.TrimSpace(state.ExecTaskStage.Get()); custom != "" {
+									stage = custom
+								}
+							}
+							if stage == oc.Ready {
+								stage = v078For(lang).ThinkingLiveBarStage
+							}
+							ui.Text(stage).Style(
+								s.FontSize(osFontLabel),
+								s.FontWeight(s.Medium),
+								s.TextColor(osText),
+								s.Grow(1),
+								s.MinWidth(0),
+								s.NoWrap(true),
+								s.MaxLines(1),
+							)
+							ui.Box().Style(s.Width(20), s.Height(20), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+								osPaintSpinner(p, r, reduceFn())
+							})
+						case isDone:
+							ui.Text(doneTxt).Style(
+								s.FontSize(osFontLabel),
+								s.FontWeight(s.Medium),
+								s.TextColor(osText),
+								s.Grow(1),
+								s.MinWidth(0),
+								s.NoWrap(true),
+								s.MaxLines(1),
+							)
+						case isMissed:
+							ui.Text(oc.MissedTryAgain).Style(
+								s.FontSize(osFontLabel),
+								s.FontWeight(s.Medium),
+								s.TextColor(osText2),
+								s.Grow(1),
+								s.MinWidth(0),
+								s.NoWrap(true),
+								s.MaxLines(1),
+							)
+						case isNumbers:
+							ui.Text(oc.NumbersPrompt).Style(
+								s.FontSize(osFontLabel),
+								s.FontWeight(s.Medium),
+								s.TextColor(osText),
+								s.Grow(1),
+								s.MinWidth(0),
+								s.NoWrap(true),
+								s.MaxLines(1),
+							)
+						default:
+							ui.Text(promptLbl).Style(
+								s.FontSize(osFontLabel),
+								s.FontWeight(s.Medium),
+								s.TextColor(osText3),
+								s.Grow(1),
+								s.MinWidth(0),
+								s.NoWrap(true),
+								s.MaxLines(1),
+							)
+						}
+
+						// Hover gear strictly INSIDE the Grow(1) text slot (idle / missed / numbers only).
+						if !showStopCircle && !isPaused && !isDone {
+							ui.Box().Style(
+								s.Width(26),
+								s.Height(26),
+								s.Radius(13),
+								s.NoShrink(true),
+								s.Align(s.Center),
+								s.Justify(s.Center),
+								s.Opacity(func() float32 {
+									if (state.Hovered != nil && state.Hovered.Get()) || gearFocused.Get() {
+										return 1
+									}
+									return 0
+								}),
+								s.Cursor(s.CursorPointer),
+								s.Hover(s.Background(osFillHover)),
+							).Label(gearLbl).OnFocus(func(focused bool) {
+								gearFocused.Set(focused)
+							}).OnClick(func() {
+								openSheet(IslandModeSettings)
+							}).Children(func() {
+								ui.Icon(osSVGSlidersGear).Style(s.Width(14), s.Height(14), s.TextColor(osText2))
+							})
+						}
 					})
 
-					// Fixed right-hand 32×32 circular action slot with 3 distinct states:
-					// Idle -> Blue Mic; Voice Active (connecting/listening) -> Teal tap-to-send;
-					// Busy (transcribing/thinking/speaking/exec task) -> White Stop ■.
+					// Right-hand fixed action slot (30x30 circle: #268bff Mic | #ffffff Stop | #4fe0b0 Done check | Carry on pill).
+					if isPaused {
+						carryLbl := oc.CarryOn
+						ui.Row().Style(
+							s.Height(osActionBtnSize),
+							s.Padding(s.Pad(0, 14)),
+							s.Radius(osActiveRadii().Pill),
+							s.NoShrink(true),
+							s.Align(s.Center),
+							s.Justify(s.Center),
+							s.Background(osPrimary),
+							s.Shadow(osShadowPrimary),
+							s.Cursor(s.CursorPointer),
+							s.Pressed(s.Scale(0.97)),
+						).Label(carryLbl).OnClick(func() {
+							if state.OnCarryOn != nil {
+								state.OnCarryOn()
+							}
+						}).Children(func() {
+							ui.Text(carryLbl).Style(s.FontSize(osFontLabel), s.FontWeight(s.Semibold), s.TextColor(osOnLight), s.NoWrap(true))
+						})
+						return
+					}
+					if isDone {
+						ui.Box().Style(s.Width(osActionBtnSize), s.Height(osActionBtnSize), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							osPaintStatusCircle(26, "ok")
+						})
+						return
+					}
+
 					var pressAt time.Time
 					startedThisPress := false
-					voiceStopPressed := false
-					busyPressed := false
-					actionStateFn := func() uint8 {
-						switch {
-						case voiceActiveFn():
-							return 2
-						case compactBusyFn():
-							return 1
-						default:
-							return 0
-						}
-					}
+					stopPressed := false
 					actionLblFn := func() string {
 						lang := state.Lang.Get()
-						if voiceActiveFn() {
-							return v0711Label(lang, "voice_tap_to_send")
+						if showStopCircle {
+							return copyFor(lang).Stop
 						}
-						c := copyFor(lang)
-						if compactBusyFn() {
-							return c.Stop
-						}
-						return c.PTTIdle
+						return copyFor(lang).PTTIdle
 					}
 					var actionEl ui.Element
 					actionEl = ui.Box().Style(
-						s.Width(32),
-						s.Height(32),
-						s.Radius(999),
+						s.Width(osActionBtnSize),
+						s.Height(osActionBtnSize),
+						s.Radius(15),
 						s.NoShrink(true),
 						s.Align(s.Center),
 						s.Justify(s.Center),
-						s.Shadow(shadowPrimaryBtn),
+						s.Shadow(osShadowPrimary),
 						s.Cursor(s.CursorPointer),
-						s.Pressed(s.Scale(0.95)),
+						s.Pressed(s.Scale(0.96)),
 					).Draw(func(p *ui.Painter, r ui.Rect) {
 						if p == nil || r.Empty() {
 							return
 						}
 						radC := r.H * 0.5
-						if voiceActiveFn() {
-							p.Fill(r, s.Hex("#E6FAF7"), radC)
-							p.Border(r, s.Hex("#14B8A6"), 1.5, radC)
+						if showStopCircle {
+							p.Fill(r, osPrimary, radC)
 							return
 						}
-						if compactBusyFn() {
-							p.Fill(r, s.Hex("#FFFFFF"), radC)
-							p.Border(r, s.RGBA(14, 26, 51, 0.14), 1, radC)
-							return
-						}
-						p.FillGradient(r, *gradPrimaryPill, radC)
-						p.Border(r, s.RGBA(255, 255, 255, 0.25), 1, radC)
+						p.Fill(r, osSky, radC)
 					}).Label(actionLblFn).OnPointer(func(ev ui.PointerEvent) {
 						switch ev.Kind {
 						case ui.PointerPress:
 							if ev.Button != 0 {
 								return
 							}
-							if voiceActiveFn() {
-								voiceStopPressed = true
+							if isListening {
+								stopPressed = true
 								startedThisPress = false
-								busyPressed = false
 								if state.MenuOpen != nil {
 									state.MenuOpen.Set(false)
 								}
@@ -1391,31 +1554,13 @@ func RenderLiveBar(state *LiveBarState) {
 								}
 								return
 							}
-							if compactBusyFn() {
-								busyPressed = true
+							if showStopCircle {
+								stopPressed = true
 								startedThisPress = false
-								voiceStopPressed = false
-								if state.MenuOpen != nil {
-									state.MenuOpen.Set(false)
-								}
-								if state.VoiceTranscribing != nil && state.VoiceTranscribing.Get() {
-									state.VoiceTranscribing.Set(false)
-								}
-								if state.ExecTaskActive != nil && state.ExecTaskActive.Get() && state.OnCancelExecTask != nil {
-									state.OnCancelExecTask()
-									return
-								}
-								if state.OnInterrupt != nil {
-									state.OnInterrupt()
-									return
-								}
-								if state.OnStop != nil {
-									state.OnStop()
-								}
+								stopAction()
 								return
 							}
-							voiceStopPressed = false
-							busyPressed = false
+							stopPressed = false
 							pressAt = time.Now()
 							startedThisPress = true
 							state.SetListening(true)
@@ -1423,9 +1568,8 @@ func RenderLiveBar(state *LiveBarState) {
 							if ev.Button != 0 {
 								return
 							}
-							if voiceStopPressed || busyPressed {
-								voiceStopPressed = false
-								busyPressed = false
+							if stopPressed {
+								stopPressed = false
 								return
 							}
 							if startedThisPress {
@@ -1434,40 +1578,24 @@ func RenderLiveBar(state *LiveBarState) {
 								if b.W > 0 && b.H > 0 && (ev.X < -8 || ev.Y < -8 || ev.X > b.W+8 || ev.Y > b.H+8) {
 									state.AbortListening()
 								} else if time.Since(pressAt) < 300*time.Millisecond || voiceConnectingFn() {
-									// Tap-to-toggle latch: keep listening until next tap, VAD silence, or 45s timeout.
 									if state.OnLatchPTT != nil {
 										state.OnLatchPTT()
 									}
 								} else {
-									// Hold-to-talk release: commit and send immediately.
 									state.SetListening(false)
 								}
 							}
 						case ui.PointerCancel:
 							startedThisPress = false
-							voiceStopPressed = false
-							busyPressed = false
+							stopPressed = false
 							state.AbortListening()
 						}
 					}).Children(func() {
-						ui.Dynamic(func() {
-							if voiceActiveFn() {
-								if voiceConnectingFn() {
-									ui.Icon(iconStop).Style(s.Width(10), s.Height(10), s.TextColor(s.Hex("#0F766E")))
-									return
-								}
-								ui.Icon(iconIslandArrowUp).Style(s.Width(14), s.Height(14), s.TextColor(s.Hex("#0F766E")))
-								return
-							}
-							if compactBusyFn() {
-								ui.Icon(iconStop).Style(s.Width(11), s.Height(11), s.TextColor(s.Hex("#0E1A33")))
-								return
-							}
-							ui.Icon(iconMic).Style(s.Width(14), s.Height(14), s.TextColor(s.Hex("#FFFFFF")))
-						})
-					})
-					ui.Watch(actionStateFn, func(_, _ uint8) {
-						actionEl.Repaint()
+						if showStopCircle {
+							ui.Icon(osSVGStopSquare).Style(s.Width(13), s.Height(13), s.TextColor(osOnLight))
+						} else {
+							ui.Icon(osSVGMic).Style(s.Width(15), s.Height(15), s.TextColor(osText))
+						}
 					})
 				})
 				return

@@ -85,6 +85,11 @@ type OverlayManager struct {
 	animGen    uint64
 	animWG     sync.WaitGroup
 	closed     bool
+
+	markTimerMu sync.Mutex
+	markSeq     uint64
+	markTTL     time.Duration
+	markTimer   *time.Timer
 }
 
 // SetOnBatchApplied registers an optional visual notification hook invoked lock-free after
@@ -118,12 +123,123 @@ func NewOverlayManager(initialEpoch uint64, enableMarker bool) *OverlayManager {
 		enableMarker:     enableMarker,
 		bindings:         make(map[string]*displayBinding),
 		lastTargetByDisp: make(map[string]domain.Point),
+		markTTL:          osMarkTTL,
+	}
+}
+
+func (m *OverlayManager) stopMarkTimer() {
+	m.markTimerMu.Lock()
+	m.markSeq++
+	if m.markTimer != nil {
+		m.markTimer.Stop()
+		m.markTimer = nil
+	}
+	m.markTimerMu.Unlock()
+}
+
+func (m *OverlayManager) scheduleMarkExpiry(epoch, targetRev uint64) {
+	m.markTimerMu.Lock()
+	ttl := m.markTTL
+	if ttl <= 0 {
+		ttl = osMarkTTL
+	}
+	m.markSeq++
+	seq := m.markSeq
+	if m.markTimer != nil {
+		m.markTimer.Stop()
+	}
+	m.markTimer = time.AfterFunc(ttl, func() {
+		m.markTimerMu.Lock()
+		if m.markSeq != seq {
+			m.markTimerMu.Unlock()
+			return
+		}
+		m.markTimer = nil
+		m.markTimerMu.Unlock()
+
+		m.mu.Lock()
+		if m.epoch != epoch || m.targetRevision != targetRev {
+			m.mu.Unlock()
+			return
+		}
+		m.animMu.Lock()
+		isClosed := m.closed
+		m.animMu.Unlock()
+		if isClosed {
+			m.mu.Unlock()
+			return
+		}
+		toNotify := m.clearAllStoresQuietLocked(m.epoch)
+		m.mu.Unlock()
+		for _, st := range toNotify {
+			st.notifySubscribers()
+		}
+	})
+	m.markTimerMu.Unlock()
+}
+
+// SetEvidenceRing pins an Opensky .ring evidence highlight (3px #268bff sky ring, 9px outset)
+// on displayID without starting the 7s auto-expire mark timer (cleared explicitly when Reply closes).
+func (m *OverlayManager) SetEvidenceRing(displayID string, rect domain.Rect) error {
+	if m == nil || !rect.Valid() {
+		return nil
+	}
+	m.stopMarkTimer()
+	m.mu.RLock()
+	ep, dRev, tRev := m.epoch, m.displayRevision, m.targetRevision
+	if displayID == "" {
+		for id := range m.bindings {
+			displayID = id
+			break
+		}
+	}
+	m.mu.RUnlock()
+	if displayID == "" {
+		return ErrOverlayDisplayNotBound
+	}
+	return m.ApplyBatch(ep, dRev, tRev, []tutor.OverlayBatchItem{{
+		DisplayID: displayID,
+		Command: dsl.AnnotationCommand{
+			Op:     dsl.AnnotRect,
+			ID:     "ring:evidence",
+			Points: []domain.Point{{X: rect.X, Y: rect.Y}, {X: rect.X + rect.Width, Y: rect.Y + rect.Height}},
+			Color:  osSkyRingHex,
+		},
+	}})
+}
+
+// ClearEvidenceRing removes any pinned Reply evidence highlight ring.
+func (m *OverlayManager) ClearEvidenceRing() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	var toNotify []*OverlayStore
+	for _, b := range m.bindings {
+		b.store.mu.Lock()
+		if _, ok := b.store.items["u:ring:evidence"]; ok {
+			delete(b.store.items, "u:ring:evidence")
+			kept := make([]string, 0, len(b.store.order))
+			for _, k := range b.store.order {
+				if k != "u:ring:evidence" {
+					kept = append(kept, k)
+				}
+			}
+			b.store.order = kept
+			toNotify = append(toNotify, b.store)
+		}
+		b.store.mu.Unlock()
+	}
+	m.mu.Unlock()
+	for _, st := range toNotify {
+		st.notifySubscribers()
 	}
 }
 
 // Close cancels any active ghost-cursor or execution-feedback animation goroutine and waits for
 // it to exit so zero goroutines or timers leak.
 func (m *OverlayManager) Close() {
+	m.stopMarkTimer()
 	m.mu.Lock()
 	m.resetLastExecPosLocked()
 	m.mu.Unlock()
@@ -648,6 +764,19 @@ func (m *OverlayManager) ApplyBatch(epoch, expectedDisplayRev, expectedTargetRev
 	if launchAnim != nil && animCancelFunc != nil {
 		m.spawnAnim(animCancelFunc, launchAnim)
 	}
+	// Opensky MARK-2: auto-expire visual marks after 7s unless batch is purely a pinned evidence ring or clear.
+	hasExpirableMark := false
+	for _, it := range items {
+		if it.Command.Op != dsl.AnnotClear && !strings.HasPrefix(it.Command.ID, "ring:") && !strings.HasPrefix(it.Command.ID, "evidence:") {
+			hasExpirableMark = true
+			break
+		}
+	}
+	if hasExpirableMark {
+		m.scheduleMarkExpiry(epoch, expectedTargetRev)
+	} else if sawClear {
+		m.stopMarkTimer()
+	}
 	for _, st := range lockedStores {
 		st.notifySubscribers()
 	}
@@ -676,6 +805,7 @@ func (m *OverlayManager) ClearAll(newEpoch uint64) {
 		m.mu.Unlock()
 		return
 	}
+	m.stopMarkTimer()
 	if newEpoch > m.epoch {
 		m.epoch = newEpoch
 		clear(m.lastTargetByDisp)
@@ -828,6 +958,7 @@ func (m *OverlayManager) NotifyTargetWindowMoved(prev, next domain.Rect) bool {
 // NotifySessionStopped clears all active overlay marks and visual effects when a session stops
 // and advances targetRevision so in-flight stale batches from the stopped session fail fencing.
 func (m *OverlayManager) NotifySessionStopped() {
+	m.stopMarkTimer()
 	m.mu.Lock()
 	m.execEventToken++
 	m.resetLastExecPosLocked()
@@ -845,6 +976,7 @@ func (m *OverlayManager) NotifySessionStopped() {
 // NotifyNewTurnStarted clears the previous turn's annotations and visual effects atomically
 // and advances targetRevision so in-flight stale batches from the previous turn fail fencing.
 func (m *OverlayManager) NotifyNewTurnStarted() {
+	m.stopMarkTimer()
 	m.mu.Lock()
 	m.execEventToken++
 	m.resetLastExecPosLocked()

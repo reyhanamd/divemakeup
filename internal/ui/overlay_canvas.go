@@ -17,14 +17,14 @@ const (
 	overlayBorderWidth   float32 = 2
 	overlayHaloWidth     float32 = 8
 	overlayStrokeWidth   float32 = 3
-	overlayRectStroke    float32 = 2.5
+	overlayRectStroke    float32 = 3
 	overlayArrowMinLen   float32 = 14
 	overlayArrowWingLen  float32 = 11
-	overlayMaxLabelW     float32 = 320
+	overlayMaxLabelW     float32 = 280
 	overlayArrowSpread           = 28.0 * math.Pi / 180.0
 	overlayMaxArcSteps           = 512
 	overlayMinArcSteps           = 16
-	overlayBadgeRadius   float32 = 12
+	overlayBadgeRadius   float32 = 13.5 // >=27px square badge (Opensky mark-numbers)
 	fluidMorphStartSpeed         = 240.0
 	fluidMorphFullSpeed          = 1050.0
 	fluidMorphSpeedSpan          = fluidMorphFullSpeed - fluidMorphStartSpeed
@@ -38,9 +38,9 @@ var (
 	overlayBorderColor   = s.RGBA(59, 130, 246, 0.78)
 	overlayCardFill      = s.RGBA(17, 24, 39, 0.90)
 	overlayCardTextColor = s.Hex("#F9FAFB")
-	overlayLabelTextAttr = s.Of(s.FontSize(12))
+	overlayLabelTextAttr = s.Of(s.FontSize(13))
 	overlayPlatterAttr   = s.Of(s.FontSize(13))
-	overlayBadgeTextAttr = s.Of(s.FontSize(12), s.FontWeight(700))
+	overlayBadgeTextAttr = s.Of(s.FontSize(13), s.FontWeight(700))
 )
 
 // NumberedBadge renders a high-contrast 24px circular numbered step marker above overlay strokes.
@@ -565,18 +565,56 @@ func paintPointer(p *ui.Painter, bounds ui.Rect, item dsl.AnnotationCommand, col
 	tx := bounds.X + float32(item.Points[0].X)
 	ty := bounds.Y + float32(item.Points[0].Y)
 
-	// Canonical 270-degree open guidance ring centered at (tx, ty) leaving bottom-right quadrant open for the dart.
-	if ring := BuildLogoGuidanceArcPath(tx, ty, 11, 48); ring != nil {
-		if !reduceMotion {
-			p.StrokePath(ring, 7, col.Alpha(0.24))
+	// Opensky mark-label / #cur: 34px translucent sky-blue mountain virtual cursor (40px pointer when labeled).
+	if strings.TrimSpace(item.Text) != "" {
+		ptrCol := osAccent
+		if strings.TrimSpace(item.Color) != "" {
+			ptrCol = col
 		}
-		p.StrokePath(ring, 5.5, pal.darkRim)
-		p.StrokePath(ring, 3.8, pal.whiteHalo)
-		p.StrokePath(ring, 2.2, col.Alpha(0.94))
+		// 40px pointer chevron pointing cleanly at (tx, ty) from above + crisp bubble label.
+		arrow := (&ui.Path{}).
+			MoveTo(tx, ty).
+			LineTo(tx-11, ty-20).
+			LineTo(tx, ty-14).
+			LineTo(tx+11, ty-20).
+			Close()
+		p.StrokePath(arrow, 4.5, s.RGBA(255, 255, 255, 0.96))
+		p.FillPath(arrow, ptrCol)
+
+		layout := p.ShapeText(item.Text, overlayLabelTextAttr, overlayMaxLabelW)
+		if layout != nil {
+			padX, padY := float32(12), float32(7)
+			bw := layout.Width + padX*2
+			bh := layout.Height + padY*2
+			bx := tx - bw*0.5
+			by := ty - 20 - bh - 4
+			if by < bounds.Y+4 {
+				by = ty + 20
+			}
+			if bounds.W > bw+8 {
+				bx = clampFloat32(bx, bounds.X+4, bounds.X+bounds.W-bw-4)
+			}
+			bubble := ui.Rect{X: bx, Y: by, W: bw, H: bh}
+			bRad := min(bh*0.5, osActiveRadii().Pill)
+			p.Fill(ui.Rect{X: bx, Y: by + 2, W: bw, H: bh}, s.RGBA(2, 7, 21, 0.35), bRad)
+			p.Fill(bubble, ptrCol, bRad)
+			p.Border(bubble, s.RGBA(255, 255, 255, 0.96), 2, bRad)
+			p.Text(layout, bx+padX, by+padY, osText)
+		}
+		return
 	}
 
-	// Dive Logo rounded cursor dart anchored cleanly at (tx, ty).
-	paintLogoCursorDart(p, tx, ty, 22, col, pal, 1.0)
+	// Unlabeled pointer: 34px translucent sky-blue mountain virtual cursor with soft glow (#cur).
+	glow := (&ui.Path{}).Circle(tx+10, ty+14, 17)
+	p.FillPath(glow, s.RGBA(0x7c, 0xc4, 0xff, 0.24))
+	vCur := (&ui.Path{}).
+		MoveTo(tx, ty).
+		LineTo(tx+5, ty+30).
+		LineTo(tx+12, ty+20).
+		LineTo(tx+26, ty+18).
+		Close()
+	p.StrokePath(vCur, 3.6, s.RGBA(255, 255, 255, 0.92))
+	p.FillPath(vCur, osSky.Alpha(0.84))
 }
 
 func paintCircle(p *ui.Painter, bounds ui.Rect, item dsl.AnnotationCommand, col s.Color, reduceMotion bool, pal overlayContrastPalette) {
@@ -609,12 +647,45 @@ func paintRect(p *ui.Painter, bounds ui.Rect, item dsl.AnnotationCommand, col s.
 	if rect.Empty() {
 		return
 	}
-	p.Fill(rect, col.Alpha(0.14), 6)
-	darkRect := ui.Rect{X: rect.X - 3.5, Y: rect.Y - 3.5, W: rect.W + 7, H: rect.H + 7}
+	ctrlRad := osActiveRadii().Control
+
+	// Opensky .ring evidence highlight (Reply sheet open): 3px #268bff sky stroke + soft glow, 9px outset.
+	if strings.HasPrefix(item.ID, "ring:") || strings.HasPrefix(item.ID, "evidence:") {
+		ev := ui.Rect{X: rect.X - 9, Y: rect.Y - 9, W: rect.W + 18, H: rect.H + 18}
+		glow := ui.Rect{X: ev.X - 4, Y: ev.Y - 4, W: ev.W + 8, H: ev.H + 8}
+		p.Border(glow, osGlowCol.Alpha(0.45), 6, ctrlRad+4)
+		p.Border(ev, osSky, 3, ctrlRad)
+		return
+	}
+
+	// Opensky mark-box: 3px #1763e6 border + 2px white outer ring (10px outset when prefixed "box:").
+	if strings.HasPrefix(item.ID, "box:") {
+		rect = ui.Rect{X: rect.X - 10, Y: rect.Y - 10, W: rect.W + 20, H: rect.H + 20}
+	}
 	haloRect := ui.Rect{X: rect.X - 2, Y: rect.Y - 2, W: rect.W + 4, H: rect.H + 4}
-	p.Border(darkRect, pal.darkRim, 1.8, 9)
-	p.Border(haloRect, pal.whiteHalo, 2, 8)
-	p.Border(rect, col.Alpha(0.96), pal.rectStroke, 6)
+	darkRect := ui.Rect{X: rect.X - 3.5, Y: rect.Y - 3.5, W: rect.W + 7, H: rect.H + 7}
+	p.Border(darkRect, pal.darkRim, 1.8, ctrlRad+3)
+	p.Border(haloRect, s.RGBA(255, 255, 255, 0.96), 2, ctrlRad+2)
+	p.Border(rect, col.Alpha(0.96), 3, ctrlRad)
+
+	if strings.TrimSpace(item.Text) != "" {
+		layout := p.ShapeText(item.Text, overlayLabelTextAttr, overlayMaxLabelW)
+		if layout != nil {
+			padX, padY := float32(12), float32(6)
+			bw := layout.Width + padX*2
+			bh := layout.Height + padY*2
+			bx := rect.X
+			by := rect.Y + rect.H + 8
+			if bounds.H > 0 && by+bh > bounds.Y+bounds.H-6 {
+				by = maxFloat32(bounds.Y+4, rect.Y-bh-8)
+			}
+			pill := ui.Rect{X: bx, Y: by, W: bw, H: bh}
+			bRad := min(bh*0.5, osActiveRadii().Pill)
+			p.Fill(pill, col.Alpha(0.98), bRad)
+			p.Border(pill, s.RGBA(255, 255, 255, 0.92), 1.5, bRad)
+			p.Text(layout, bx+padX, by+padY, osText)
+		}
+	}
 }
 
 func paintLine(p *ui.Painter, bounds ui.Rect, item dsl.AnnotationCommand, col s.Color, pal overlayContrastPalette) {
@@ -625,6 +696,14 @@ func paintLine(p *ui.Painter, bounds ui.Rect, item dsl.AnnotationCommand, col s.
 	y0 := bounds.Y + float32(item.Points[0].Y)
 	x1 := bounds.X + float32(item.Points[1].X)
 	y1 := bounds.Y + float32(item.Points[1].Y)
+
+	// Opensky mark-line: crisp 4px underline without arrowhead when ID indicates underline/line mark.
+	if strings.HasPrefix(item.ID, "underline:") || strings.HasPrefix(item.ID, "line:") {
+		seg := [][2]float32{{x0, y0}, {x1, y1}}
+		p.StrokePolyline(seg, 8, s.RGBA(255, 255, 255, 0.94))
+		p.StrokePolyline(seg, 4, col.Alpha(0.98))
+		return
+	}
 
 	// Use StrokePolyline instead of Painter.Line because MyGo's Painter.Line only draws
 	// horizontal/vertical axis-aligned quads and detaches diagonal shafts from arrowheads (Codex P1-15).
@@ -702,28 +781,35 @@ func paintBadge(p *ui.Painter, bounds ui.Rect, badge NumberedBadge, highContrast
 	}
 	cx := bounds.X + float32(badge.X)
 	cy := bounds.Y + float32(badge.Y)
-	if bounds.W > overlayBadgeRadius*2 && bounds.H > overlayBadgeRadius*2 {
-		cx = clampFloat32(cx, bounds.X+overlayBadgeRadius+2, bounds.X+bounds.W-overlayBadgeRadius-2)
-		cy = clampFloat32(cy, bounds.Y+overlayBadgeRadius+2, bounds.Y+bounds.H-overlayBadgeRadius-2)
+	label := strconv.Itoa(badge.Number)
+	layout := p.ShapeText(label, overlayBadgeTextAttr, 64)
+	boxH := float32(osNumberBadgeSize)
+	boxW := boxH
+	if layout != nil && layout.Width+14 > boxW {
+		boxW = layout.Width + 14
+	}
+	if bounds.W > boxW && bounds.H > boxH {
+		cx = clampFloat32(cx, bounds.X+boxW*0.5+2, bounds.X+bounds.W-boxW*0.5-2)
+		cy = clampFloat32(cy, bounds.Y+boxH*0.5+2, bounds.Y+bounds.H-boxH*0.5-2)
 	}
 
-	fillCol := s.Hex("#2563EB")
+	// Opensky mark-numbers: >=27px rounded square badge filled with #1763e6 accent-blue + 2px white border.
+	fillCol := osAccent
 	if strings.TrimSpace(badge.Color) != "" {
 		fillCol = ParseAnnotationColor(badge.Color)
 	}
-	rimAlpha := float32(0.50)
+	rimAlpha := float32(0.42)
 	if highContrast {
 		rimAlpha = 0.85
 	}
-	circle := (&ui.Path{}).Circle(cx, cy, overlayBadgeRadius)
-	shadowRim := (&ui.Path{}).Circle(cx, cy, overlayBadgeRadius+1.5)
-	p.StrokePath(shadowRim, 3, s.RGBA(15, 23, 42, rimAlpha))
-	p.FillPath(circle, fillCol)
+	ctrlRad := osActiveRadii().Control
+	rect := ui.Rect{X: cx - boxW*0.5, Y: cy - boxH*0.5, W: boxW, H: boxH}
+	shadowRect := ui.Rect{X: rect.X - 1.5, Y: rect.Y + 0.5, W: rect.W + 3, H: rect.H + 3}
+	p.Fill(shadowRect, s.RGBA(2, 7, 21, rimAlpha), ctrlRad+1)
+	p.Fill(rect, fillCol, ctrlRad)
 	digitCol, ringCol := badgeContrastColors(fillCol, highContrast)
-	p.StrokePath(circle, 2, ringCol)
+	p.Border(rect, ringCol, 2, ctrlRad)
 
-	label := strconv.Itoa(badge.Number)
-	layout := p.ShapeText(label, overlayBadgeTextAttr, overlayBadgeRadius*2)
 	if layout != nil {
 		tx := cx - layout.Width/2
 		ty := cy - layout.Height/2
