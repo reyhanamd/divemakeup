@@ -15,7 +15,7 @@ const (
 	osSkyFrameInterval   = 33 * time.Millisecond // ~30fps during active climb, 0fps when settled
 )
 
-// skyAltimeterState owns the procedural GPU sky ui.Canvas cache and monotonic climb animation.
+// skyAltimeterState owns the procedural sky altitude signal and monotonic climb animation.
 type skyAltimeterState struct {
 	altSig      *ui.Signal[float64]
 	fromAlt     float64
@@ -24,13 +24,6 @@ type skyAltimeterState struct {
 	animElapsed time.Duration
 	animating   bool
 	cancelTimer func()
-
-	canvas  *ui.Canvas
-	lastW   int
-	lastH   int
-	lastAlt float64
-	lastRT  bool
-	hasDraw bool
 }
 
 func newSkyAltimeterState(initialAlt float64) *skyAltimeterState {
@@ -64,7 +57,9 @@ func (sk *skyAltimeterState) syncAltitude(ctx *ui.Context, targetAlt float64, re
 		sk.stopTimer()
 		sk.fromAlt = target
 		sk.targetAlt = target
-		sk.altSig.Set(target)
+		if math.Abs(sk.altSig.Peek()-target) >= 1e-4 {
+			sk.altSig.Set(target)
+		}
 		return
 	}
 	cur := sk.altSig.Peek()
@@ -298,18 +293,37 @@ var osSkyRidges = []skyRidgeLayer{
 	},
 }
 
-// buildRidgePath constructs a crisp jagged alpine silhouette path with minor sub-peaks.
-func buildRidgePath(w, h float32, layer skyRidgeLayer, alt float64) (*ui.Path, *ui.Path) {
+// buildRidgePath constructs a crisp jagged alpine silhouette path clamped inside [originX..originX+w, originY..originY+h].
+func buildRidgePath(originX, originY, w, h float32, layer skyRidgeLayer, alt float64) (*ui.Path, *ui.Path) {
 	drop := float32(alt) * layer.parallaxDrop * h
 	baseY := layer.baseYFrac*h + drop
 	amp := layer.ampFrac * h
 
+	clampX := func(x float32) float32 {
+		if x < 0 {
+			return originX
+		}
+		if x > w {
+			return originX + w
+		}
+		return originX + x
+	}
+	clampY := func(y float32) float32 {
+		if y < 0 {
+			return originY
+		}
+		if y > h {
+			return originY + h
+		}
+		return originY + y
+	}
+
 	var fill, rim ui.Path
 	pts := layer.profileControl
 	firstY := baseY - pts[0][1]*amp
-	fill.MoveTo(-4, h+4)
-	fill.LineTo(-4, firstY)
-	rim.MoveTo(-4, firstY)
+	fill.MoveTo(originX, originY+h)
+	fill.LineTo(originX, clampY(firstY))
+	rim.MoveTo(originX, clampY(firstY))
 
 	for i := 0; i < len(pts); i++ {
 		x := pts[i][0] * w
@@ -321,23 +335,28 @@ func buildRidgePath(w, h float32, layer skyRidgeLayer, alt float64) (*ui.Path, *
 			mx := 0.5 * (px + x)
 			jag := float32((i*17)%11-5) * 0.012 * amp
 			my := 0.5*(py+y) + jag
-			fill.LineTo(mx, my)
-			rim.LineTo(mx, my)
+			fill.LineTo(clampX(mx), clampY(my))
+			rim.LineTo(clampX(mx), clampY(my))
 		}
-		fill.LineTo(x, y)
-		rim.LineTo(x, y)
+		fill.LineTo(clampX(x), clampY(y))
+		rim.LineTo(clampX(x), clampY(y))
 	}
-	fill.LineTo(w+4, baseY-pts[len(pts)-1][1]*amp)
-	fill.LineTo(w+4, h+4)
+	fill.LineTo(originX+w, clampY(baseY-pts[len(pts)-1][1]*amp))
+	fill.LineTo(originX+w, originY+h)
 	fill.Close()
 	return &fill, &rim
 }
 
 // paintOpenskySkyScene renders the complete night-to-day procedural sky, stars,
-// 4 parallax alpine ridges, valley mist, daylight cloud bank, scrim, and 17-tick altimeter rail.
-func paintOpenskySkyScene(p *ui.Painter, w, h float32, alt float64, reduceTransparency bool) {
+// 4 parallax alpine ridges, valley mist, daylight cloud bank, scrim, and 17-tick altimeter rail
+// directly onto p inside bounds (zero offscreen Canvas handle caching on Metal).
+func paintOpenskySkyScene(p *ui.Painter, bounds ui.Rect, alt float64, reduceTransparency bool) {
+	if p == nil || bounds.W <= 0 || bounds.H <= 0 {
+		return
+	}
+	ox, oy, w, h := bounds.X, bounds.Y, bounds.W, bounds.H
 	a := clamp01Finite(alt, 0)
-	full := ui.Rect{X: 0, Y: 0, W: w, H: h}
+	full := ui.Rect{X: ox, Y: oy, W: w, H: h}
 
 	if reduceTransparency {
 		bg := osSurfaceSolid
@@ -345,7 +364,7 @@ func paintOpenskySkyScene(p *ui.Painter, w, h float32, alt float64, reduceTransp
 			bg = osDaylight
 		}
 		p.Fill(full, bg, 0)
-		paintOpenskyAltimeterRail(p, h, a)
+		paintOpenskyAltimeterRail(p, bounds, a)
 		return
 	}
 
@@ -379,8 +398,8 @@ func paintOpenskySkyScene(p *ui.Painter, w, h float32, alt float64, reduceTransp
 	if a < 0.74 {
 		starFade := float32(1.0 - a/0.74)
 		for _, st := range osSkyStars {
-			cx := st[0] * w
-			cy := st[1] * h
+			cx := ox + st[0]*w
+			cy := oy + st[1]*h
 			r := st[2]
 			alpha := st[3] * starFade
 			if alpha <= 0.02 {
@@ -397,20 +416,20 @@ func paintOpenskySkyScene(p *ui.Painter, w, h float32, alt float64, reduceTransp
 	for idx, layer := range osSkyRidges {
 		fillCol := lerpColor(layer.nightFill, layer.dayFill, ridgeBlend)
 		rimCol := lerpColor(layer.nightRim, layer.dayRim, ridgeBlend)
-		fillPath, rimPath := buildRidgePath(w, h, layer, a)
+		fillPath, rimPath := buildRidgePath(ox, oy, w, h, layer, a)
 		p.FillPath(fillPath, fillCol)
 		p.StrokePath(rimPath, layer.rimWidth, rimCol)
 
 		// Soft atmospheric mist veil between layers 1->2 and 2->3.
 		if idx == 0 || idx == 1 {
-			mistTop := h * (layer.baseYFrac - 0.06 + float32(a)*layer.parallaxDrop*0.55)
+			mistTop := oy + h*(layer.baseYFrac-0.06+float32(a)*layer.parallaxDrop*0.55)
 			mistH := h * 0.24
 			mistAlpha := uint8(0x28)
 			mistRGB := osRGBA(0x6e, 0xa8, 0xe8, mistAlpha)
 			if a >= 0.75 {
 				mistRGB = osRGBA(0xe8, 0xf3, 0xff, 0x48)
 			}
-			p.FillGradient(ui.Rect{X: 0, Y: mistTop, W: w, H: mistH}, ui.LinearGradient{
+			p.FillGradient(ui.Rect{X: ox, Y: mistTop, W: w, H: mistH}, ui.LinearGradient{
 				Stops: []ui.GradientStop{
 					{Color: osRGBA(mistRGB.R, mistRGB.G, mistRGB.B, 0x00), At: 0.0},
 					{Color: mistRGB, At: 0.55},
@@ -426,7 +445,7 @@ func paintOpenskySkyScene(p *ui.Painter, w, h float32, alt float64, reduceTransp
 		cloudT := clamp01Finite((a-0.70)/0.30, 0)
 		// Soft solid daylight deck at bottom so #0a2350 headline sits over clean cloud mist.
 		deckY := h * (0.98 - float32(cloudT)*0.30)
-		p.FillGradient(ui.Rect{X: 0, Y: deckY - 36, W: w, H: h - deckY + 42}, ui.LinearGradient{
+		p.FillGradient(ui.Rect{X: ox, Y: oy + deckY - 36, W: w, H: h - deckY + 42}, ui.LinearGradient{
 			Stops: []ui.GradientStop{
 				{Color: osRGBA(0xf2, 0xf7, 0xff, 0x00), At: 0.00},
 				{Color: osRGBA(0xf0, 0xf6, 0xff, uint8(float64(cloudT)*220)), At: 0.42},
@@ -444,8 +463,8 @@ func paintOpenskySkyScene(p *ui.Painter, w, h float32, alt float64, reduceTransp
 			{0.12, 0.77, 165}, {0.32, 0.76, 170}, {0.58, 0.75, 175}, {0.79, 0.74, 170},
 		}
 		for _, pf := range puffs {
-			cx := pf.fx * w
-			cy := pf.fy*h + float32(1-cloudT)*h*0.24
+			cx := ox + pf.fx*w
+			cy := oy + pf.fy*h + float32(1-cloudT)*h*0.24
 			rad := pf.rx
 			alpha := uint8(clamp01Finite(cloudT*0.92, 0) * 255)
 			box := ui.Rect{X: cx - rad, Y: cy - rad*0.72, W: rad * 2, H: rad * 1.44}
@@ -464,7 +483,7 @@ func paintOpenskySkyScene(p *ui.Painter, w, h float32, alt float64, reduceTransp
 	// 6. Subtle bottom scrim on dark-sky steps so bottom-left white display text stays >= 4.5:1.
 	if a < 0.86 {
 		scrimAlpha := uint8(clamp01Finite(1.0-a/0.92, 0.25) * 140)
-		p.FillGradient(ui.Rect{X: 0, Y: h * 0.62, W: w, H: h * 0.38}, ui.LinearGradient{
+		p.FillGradient(ui.Rect{X: ox, Y: oy + h*0.62, W: w, H: h * 0.38}, ui.LinearGradient{
 			Stops: []ui.GradientStop{
 				{Color: osRGBA(0x04, 0x0a, 0x1a, 0x00), At: 0.0},
 				{Color: osRGBA(0x04, 0x0a, 0x1a, scrimAlpha), At: 1.0},
@@ -474,15 +493,16 @@ func paintOpenskySkyScene(p *ui.Painter, w, h float32, alt float64, reduceTransp
 	}
 
 	// 7. Left-edge 17-tick vertical Altimeter rail (#rail, x=18..36).
-	paintOpenskyAltimeterRail(p, h, a)
+	paintOpenskyAltimeterRail(p, bounds, a)
 }
 
-func paintOpenskyAltimeterRail(p *ui.Painter, h float32, alt float64) {
+func paintOpenskyAltimeterRail(p *ui.Painter, bounds ui.Rect, alt float64) {
 	const (
 		railX   float32 = 18
 		topY    float32 = 166
 		botFrac float32 = 0.805
 	)
+	ox, oy, h := bounds.X, bounds.Y, bounds.H
 	botY := h * botFrac
 	if botY <= topY+40 {
 		botY = topY + 40
@@ -513,12 +533,12 @@ func paintOpenskyAltimeterRail(p *ui.Painter, h float32, alt float64) {
 				col = osRGBA(0xff, 0xff, 0xff, 0x90)
 			}
 		}
-		p.Fill(ui.Rect{X: railX, Y: y - tickH*0.5, W: tickW, H: tickH}, col, tickH*0.5)
+		p.Fill(ui.Rect{X: ox + railX, Y: oy + y - tickH*0.5, W: tickW, H: tickH}, col, tickH*0.5)
 	}
 
 	// Glowing horizontal pointer bar climbing with altitude.
-	ptrY := botY - float32(clamp01Finite(alt, 0))*span
-	p.FillRadialGradient(ui.Rect{X: railX - 8, Y: ptrY - 12, W: 36, H: 24}, ui.RadialGradient{
+	ptrY := oy + botY - float32(clamp01Finite(alt, 0))*span
+	p.FillRadialGradient(ui.Rect{X: ox + railX - 8, Y: ptrY - 12, W: 36, H: 24}, ui.RadialGradient{
 		Center: ui.Point{X: 0.5, Y: 0.5},
 		Radius: 16,
 		Stops: []ui.GradientStop{
@@ -526,10 +546,12 @@ func paintOpenskyAltimeterRail(p *ui.Painter, h float32, alt float64) {
 			{Color: osRGBA(0x7c, 0xc4, 0xff, 0x00), At: 1.0},
 		},
 	}, 0)
-	p.Fill(ui.Rect{X: railX, Y: ptrY - 1.5, W: 20, H: 3}, osPrimary, 1.5)
+	p.Fill(ui.Rect{X: ox + railX, Y: ptrY - 1.5, W: 20, H: 3}, osPrimary, 1.5)
 }
 
-// renderOpenskySkyBackdrop paints the full-bleed procedural GPU sky Canvas behind Setup Wizard content.
+// renderOpenskySkyBackdrop paints the full-bleed procedural GPU sky directly onto the Painter
+// (no offscreen Canvas bitmap handle caching, so macOS Metal always reflects live altitude changes
+// and still repaints at 0 fps when settled).
 func renderOpenskySkyBackdrop(state *OnboardingUIState) {
 	if state == nil {
 		return
@@ -545,23 +567,7 @@ func renderOpenskySkyBackdrop(state *OnboardingUIState) {
 	).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
 		alt := sk.altSig.Get()
 		reduceTransparency := state.ReduceTransparency != nil && state.ReduceTransparency.Get()
-		w := int(math.Max(math.Round(float64(r.W)), 1))
-		h := int(math.Max(math.Round(float64(r.H)), 1))
-		if sk.canvas == nil || sk.lastW != w || sk.lastH != h {
-			sk.canvas = ui.NewCanvas(w, h)
-			sk.lastW = w
-			sk.lastH = h
-			sk.hasDraw = false
-		}
-		if !sk.hasDraw || math.Abs(sk.lastAlt-alt) > 0.0005 || sk.lastRT != reduceTransparency {
-			sk.canvas.Draw(p, func(cp *ui.Painter) {
-				paintOpenskySkyScene(cp, float32(w), float32(h), alt, reduceTransparency)
-			})
-			sk.lastAlt = alt
-			sk.lastRT = reduceTransparency
-			sk.hasDraw = true
-		}
-		p.Image(sk.canvas.Bitmap(), r, ui.FillBox)
+		paintOpenskySkyScene(p, r, alt, reduceTransparency)
 	})
 }
 

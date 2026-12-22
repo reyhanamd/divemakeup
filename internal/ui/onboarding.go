@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"slices"
 	"strings"
@@ -395,7 +396,7 @@ func NewOnboardingUIState(langSig *ui.Signal[Language], initial control.Onboardi
 		FullAutoSaved:          ui.NewSignal(false),
 		ExecActive:             ui.NewSignal(false),
 		ExecPermNeeded:         ui.NewSignal(""),
-		ShowExecPermRows:       runtime.GOOS == "darwin",
+		ShowExecPermRows:       false,
 		ChooseAICard:           ui.NewSignal("chatgpt"),
 		ChooseAISubview:        ui.NewSignal(""),
 		SelectedPlatform:       ui.NewSignal(initPlatform),
@@ -1035,6 +1036,17 @@ func RenderOnboarding(state *OnboardingUIState) {
 
 	if state.sky == nil {
 		state.sky = newSkyAltimeterState(control.StepAltitude(state.Step.Peek()))
+	} else if ctx != nil {
+		// Defer sky sync via ctx.Post so RenderOnboarding never mutates Signals during build pass.
+		target := control.StepAltitude(state.Step.Peek())
+		if math.Abs(state.sky.altSig.Peek()-target) >= 1e-4 {
+			ctx.Post(func() {
+				if state.sky != nil {
+					rm := state.ReduceMotion != nil && state.ReduceMotion.Peek()
+					state.sky.syncAltitude(ctx, control.StepAltitude(state.Step.Peek()), rm)
+				}
+			})
+		}
 	}
 
 	// Sync procedural sky altitude whenever Step or ReduceMotion changes.
@@ -1201,17 +1213,8 @@ func RenderOnboarding(state *OnboardingUIState) {
 	).Children(func() {
 		renderOpenskySkyBackdrop(state)
 
-		// Subtle macOS close dot affordance / Windows top-right space kept purely decorative inside chrome area.
-		goos := state.effectiveOS()
-		if goos == "darwin" {
-			ui.Box().Style(
-				s.Position(s.Absolute), s.Top(16), s.Left(18),
-				s.Width(12), s.Height(12), s.Radius(6),
-				s.Background(osRGBA(0xff, 0x5f, 0x57, 0xe0)),
-			).AccessHidden(true)
-		}
-
 		// Foreground step content (absolute overlay filling 720×596).
+		// On darwin, TitleBarHiddenInset already provides native macOS traffic lights at (18, 16).
 		ui.Box().Style(
 			s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
 		).Children(func() {
@@ -1763,12 +1766,12 @@ func renderOpenskyAIGrid(state *OnboardingUIState, oc openskySetupCopy, rad Radi
 			ui.Text(oc.AISub).Style(s.FontSize(osTypeLead), s.LineHeight(1.4), s.TextColor(osText2), s.MaxWidth(480))
 		})
 
-		// Opensky 1.12x sky->indigo Hero Card (left) + 3 stacked Night-Blue cards (right).
-		// Clicking any card enters its subview immediately.
+		// Opensky 1.04x sky->indigo Hero Card (left) + 3 stacked Night-Blue cards (right).
+		// Balanced split prevents "Connect your own server" truncation across all 8 locales.
 		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Gap(14), s.Align(s.Stretch)).Children(func() {
 			ui.Column().Style(
-				s.Grow(1.12), s.Basis(0), s.MinWidth(0),
-				s.Padding(s.Pad(22, 22, 24, 22)),
+				s.Grow(1.04), s.Basis(0), s.MinWidth(0),
+				s.Padding(s.Pad(22, 20, 24, 20)),
 				s.Radius(rad.Card),
 				ui.GradientFill(gradOpenskyHeroCard),
 				s.BorderWidth(1), s.BorderColor(osRGBA(0xff, 0xff, 0xff, 0x2a)),
@@ -1817,7 +1820,7 @@ func renderOpenskyAIGrid(state *OnboardingUIState, oc openskySetupCopy, rad Radi
 					ui.Row().Style(
 						openskyCardStyle(rt),
 						s.Grow(1), s.Basis(0), s.MinHeight(0),
-						s.Padding(s.Pad(14, 16)), s.Gap(14),
+						s.Padding(s.Pad(13, 14)), s.Gap(12),
 						s.Align(s.Center), s.Radius(rad.Card),
 						s.Cursor(s.CursorPointer),
 						motionState,
@@ -1827,10 +1830,10 @@ func renderOpenskyAIGrid(state *OnboardingUIState, oc openskySetupCopy, rad Radi
 						state.ChooseAICard.Set(cItem.id)
 						state.ChooseAISubview.Set(cItem.id)
 					}).Children(func() {
-						ui.Icon(cItem.icon).Style(s.Width(24), s.Height(24), s.TextColor(osIce), s.NoShrink(true))
+						ui.Icon(cItem.icon).Style(s.Width(22), s.Height(22), s.TextColor(osIce), s.NoShrink(true))
 						ui.Column().Style(s.Gap(3), s.Grow(1), s.MinWidth(0)).Children(func() {
-							ui.Text(cItem.title).Style(s.FontSize(osTypeHeading), s.FontWeight(650), s.TextColor(osText), s.SingleLine(true), s.Ellipsis("…"))
-							ui.Text(cItem.sub).Style(s.FontSize(osTypeCaption), s.LineHeight(1.32), s.TextColor(osText2))
+							ui.Text(cItem.title).Style(s.FontSize(15), s.FontWeight(650), s.LineHeight(1.2), s.TextColor(osText), s.MaxLines(2))
+							ui.Text(cItem.sub).Style(s.FontSize(osTypeCaption), s.LineHeight(1.3), s.TextColor(osText2))
 						})
 					})
 				}
@@ -2298,10 +2301,10 @@ func renderOpenskyAPIKeySubview(state *OnboardingUIState, lang Language, oc open
 								}
 							})
 						}
-						if det.PrivacyNotice != "" {
+						if notice := localizedProviderPrivacyNotice(lang, det.Provider, det.Ambiguous); notice != "" {
 							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 								ui.Icon(iconOSAlert).Style(s.Width(14), s.Height(14), s.TextColor(osWarn), s.NoShrink(true))
-								ui.Text(det.PrivacyNotice).Style(s.FontSize(osTypeCaption), s.TextColor(osWarn))
+								ui.Text(notice).Style(s.FontSize(osTypeCaption), s.TextColor(osWarn))
 							})
 						}
 					})
@@ -2497,7 +2500,7 @@ func renderOpenskyServerSubview(state *OnboardingUIState, oc openskySetupCopy, r
 				renderOpenskyPrimaryButton(btnLbl, rad, canConnect, func() {
 					if state.ServerConnected != nil && state.ServerConnected.Peek() {
 						if state.ProviderDisplayName != nil {
-							state.ProviderDisplayName.Set("Local server")
+							state.ProviderDisplayName.Set(oc.ServerChipLabel)
 						}
 						if state.OnContinueProvider != nil {
 							state.OnContinueProvider()
@@ -2533,7 +2536,8 @@ func renderOpenskyPermissionsStep(state *OnboardingUIState, lang Language, osNam
 	isLinux := osName == "linux"
 	screenOK := strings.EqualFold(strings.TrimSpace(state.ScreenPermStatus.Get()), "granted") ||
 		strings.EqualFold(strings.TrimSpace(state.ScreenPermStatus.Get()), "not_required")
-	accessOK := strings.EqualFold(strings.TrimSpace(state.AccessPermStatus.Get()), "granted") ||
+	accessOK := !state.ShowExecPermRows ||
+		strings.EqualFold(strings.TrimSpace(state.AccessPermStatus.Get()), "granted") ||
 		strings.EqualFold(strings.TrimSpace(state.AccessPermStatus.Get()), "not_required")
 	bothOK := screenOK && accessOK
 	showDrag := !isLinux && !bothOK && (state.AccessDragHelperActive != nil && state.AccessDragHelperActive.Get() || state.ShowRestartButton.Get())
@@ -2582,17 +2586,21 @@ func renderOpenskyPermissionsStep(state *OnboardingUIState, lang Language, osNam
 				})
 			}
 
-			renderPermRow(accessOK, oc.AccessClickTitle, oc.AccessClickSub, func() {
-				if state.AccessDragHelperActive != nil {
-					state.AccessDragHelperActive.Set(true)
-				}
-				if state.OnOpenAccessSettings != nil {
-					state.OnOpenAccessSettings("accessibility")
-				} else if state.OnOpenExecPermSettings != nil {
-					state.OnOpenExecPermSettings("accessibility")
-				}
-			})
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(osLine))
+			// Gate Accessibility ("Click and type") strictly on ShowExecPermRows so standalone
+			// M1 read-only ./cmd/dive never requests or exposes Accessibility settings (AGENTS.md §2.2).
+			if state.ShowExecPermRows {
+				renderPermRow(accessOK, oc.AccessClickTitle, oc.AccessClickSub, func() {
+					if state.AccessDragHelperActive != nil {
+						state.AccessDragHelperActive.Set(true)
+					}
+					if state.OnOpenAccessSettings != nil {
+						state.OnOpenAccessSettings("accessibility")
+					} else if state.OnOpenExecPermSettings != nil {
+						state.OnOpenExecPermSettings("accessibility")
+					}
+				})
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(osLine))
+			}
 			renderPermRow(screenOK, oc.AccessScreenTitle, oc.AccessScreenSub, func() {
 				if state.AccessDragHelperActive != nil {
 					state.AccessDragHelperActive.Set(true)
@@ -2842,17 +2850,17 @@ func renderOpenskyReadyStep(state *OnboardingUIState, lang Language, osName stri
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(10)).Children(func() {
 				voiceText := oc.ReadyChipVoice
 				if !voiceOK {
-					voiceText = oc.ReadyChipTurnOn
+					voiceText = oc.ReadyChipVoiceOff
 				}
 				renderChip(voiceOK, voiceText, func() { state.Step.Set(control.OnboardingStepMic) })
 				aiText := aiLabel
 				if !aiOK {
-					aiText = oc.ReadyChipTurnOn
+					aiText = oc.ReadyChipAIOff
 				}
 				renderChip(aiOK, aiText, func() { state.Step.Set(control.OnboardingStepProviderSetup) })
 				screenText := oc.ReadyChipScreen
 				if !screenOK {
-					screenText = oc.ReadyChipTurnOn
+					screenText = oc.ReadyChipScreenOff
 				}
 				renderChip(screenOK, screenText, func() { state.Step.Set(control.OnboardingStepPermissions) })
 				renderChip(true, shortcutLbl, func() { state.Step.Set(control.OnboardingStepShortcut) })

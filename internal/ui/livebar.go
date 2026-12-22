@@ -938,7 +938,7 @@ func LiveBarWindowOptions(state *LiveBarState) mygo.WindowOptions {
 		UseContentSize: true,
 		Frameless:      true,
 		Transparent:    true,
-		DisableShadow:  true,
+		DisableShadow:  false,
 		AlwaysOnTop:    true,
 		SkipTaskbar:    true,
 		DisableResize:  true,

@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -610,6 +611,12 @@ type DesktopApp struct {
 	numberBadgeReqSeq         atomic.Uint64
 	numberBadgeTimerMu        sync.Mutex
 	numberBadgeTimer          *time.Timer
+	workflowMu                sync.Mutex
+	workflowGen               uint64
+	workflowCancel            context.CancelFunc
+	onReorderBarsAboveOverlay atomic.Value // func()
+	onVisibleBarRectsFn       atomic.Value // func() []domain.Rect
+	onRebindGlobalShortcutFn  atomic.Value // func(wantPTT, wantStop string) error
 	scrollFollowUp            ScrollFollowUpTracker
 	islandBusy                atomic.Bool
 	barDodging                atomic.Bool
@@ -1114,6 +1121,12 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 						if app.LiveBar.OrbOverride != nil {
 							app.LiveBar.OrbOverride.Set(OrbIdle)
 						}
+						if app.LiveBar.PausedTakeover != nil {
+							app.LiveBar.PausedTakeover.Set(false)
+						}
+						if app.LiveBar.WaitingForUser != nil {
+							app.LiveBar.WaitingForUser.Set(false)
+						}
 					} else if phase == control.SessionPhasePaused {
 						if app.LiveBar.VoiceConnecting != nil {
 							app.pttStateMu.Lock()
@@ -1132,6 +1145,16 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 						}
 						if app.LiveBar.OrbOverride != nil {
 							app.LiveBar.OrbOverride.Set(OrbIdle)
+						}
+						if app.LiveBar.PausedTakeover != nil {
+							app.LiveBar.PausedTakeover.Set(true)
+						}
+					} else if phase == control.SessionPhaseActive {
+						if app.LiveBar.PausedTakeover != nil {
+							app.LiveBar.PausedTakeover.Set(false)
+						}
+						if app.LiveBar.WaitingForUser != nil {
+							app.LiveBar.WaitingForUser.Set(false)
 						}
 					}
 					app.LiveBar.SetPhase(phase)
@@ -3920,6 +3943,14 @@ func (a *DesktopApp) syncLauncherConnected(connected bool) {
 			})
 		}
 	}
+	if a.Dispatcher != nil && a.Onboarding != nil {
+		showExec := connected && !buildflags.DisableControlledExecution && runtime.GOOS == "darwin"
+		a.Dispatcher.Post(WindowRoleOnboarding, func() {
+			if a.Onboarding != nil {
+				a.Onboarding.ShowExecPermRows = showExec
+			}
+		})
+	}
 	a.syncExecFlagsToSettings(&connected, nil)
 }
 
@@ -5461,6 +5492,7 @@ func (a *DesktopApp) cancelControlledExecTaskInternal(alwaysNotify, byVoice bool
 		a.lastSubmittedDraftGen = 0
 	}
 	a.execTaskMu.Unlock()
+	a.cancelActiveWorkflow()
 	if submitCancel != nil {
 		submitCancel()
 	}
@@ -6881,6 +6913,32 @@ func (a *DesktopApp) handleUserTranscript(ep uint64, turnID, text string) {
 		}
 		return
 	}
+	// Route finalized voice transcripts through the zero-LLM Opensky command parser FIRST
+	// (with authenticated "voice" origin) before falling through to LLM submission (Codex P1-7).
+	// Launcher-backed built-in intents are intercepted only when a live launcherClient is attached
+	// so stub/standalone callers without IPC still proceed cleanly.
+	var lastScroll *control.ScrollMemory
+	if a.QuickInput != nil {
+		lastScroll = a.QuickInput.ScrollMem
+	}
+	a.ipcMu.Lock()
+	hasLauncher := a.launcherClient != nil
+	a.ipcMu.Unlock()
+	if parsed, ok := control.ParseOpenskyCommandForOS(trimmed, "voice", runtime.GOOS, time.Now(), lastScroll); ok {
+		isLocalNoIPC := parsed.Op == "show_numbers" || parsed.Op == "hide_numbers" || parsed.Op == "check_computer" || parsed.Op == "use_this_window"
+		if isLocalNoIPC || hasLauncher {
+			if handled, feedback := a.dispatchOpenskyCommand(parsed, nil); handled {
+				if strings.TrimSpace(feedback) != "" && a.Dispatcher != nil {
+					a.Dispatcher.Post(WindowRoleQuickInput, func() {
+						if a.QuickInput != nil && a.QuickInput.StatusHint != nil {
+							a.QuickInput.StatusHint.Set(feedback)
+						}
+					})
+				}
+				return
+			}
+		}
+	}
 	if !a.isExecModeActive() {
 		return
 	}
@@ -7291,7 +7349,20 @@ func (a *DesktopApp) applyExecutionVisualStatus(ctx context.Context, st uiclient
 	if av.Phase == "idle" {
 		a.cancelCursorCompanionAsync()
 		a.OverlayManager.ClearExecutionVisual()
+		a.syncBarExecState(false, false, "")
 		return true
+	}
+	switch av.Phase {
+	case "takeover":
+		a.syncBarExecState(true, false, "")
+	case "pending_approval":
+		a.syncBarExecState(false, true, "")
+	case "executing", "thinking":
+		a.syncBarExecState(false, false, "")
+	case "completed":
+		a.syncBarExecState(false, false, localizeActionVisualBadge(a.currentLangSnapshot(), av))
+	case "denied":
+		a.syncBarExecState(false, false, "")
 	}
 	if av.Phase == "executing" {
 		switch av.ActionKind {
@@ -7735,6 +7806,45 @@ func rebindOpenskyPTTHotkeyWithFallback(
 	return activePTT, activeStop, err
 }
 
+func probeOpenAICompatModels(ctx context.Context, rawBaseURL, apiKey string) ([]string, error) {
+	normURL, _, err := config.ValidateCustomServerURL(rawBaseURL)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := strings.TrimRight(normURL, "/") + "/models"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	if tok := strings.TrimSpace(apiKey); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	client := &http.Client{Timeout: 6 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("server returned HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if decErr := json.NewDecoder(resp.Body).Decode(&payload); decErr != nil {
+		return nil, nil // Server replied 200; allow manual model selection.
+	}
+	models := make([]string, 0, len(payload.Data))
+	for _, item := range payload.Data {
+		if id := strings.TrimSpace(item.ID); id != "" {
+			models = append(models, id)
+		}
+	}
+	return models, nil
+}
+
 func formatShortcutDisplayLabelForOS(acc, goos string) string {
 	s := strings.TrimSpace(acc)
 	if s == "" {
@@ -7743,6 +7853,8 @@ func formatShortcutDisplayLabelForOS(acc, goos string) string {
 	if goos == "darwin" {
 		s = strings.ReplaceAll(s, "CmdOrCtrl+", "⌘ ")
 		s = strings.ReplaceAll(s, "CommandOrControl+", "⌘ ")
+		s = strings.ReplaceAll(s, "Command+", "⌘ ")
+		s = strings.ReplaceAll(s, "Cmd+", "⌘ ")
 		s = strings.ReplaceAll(s, "Alt+", "⌥ ")
 		s = strings.ReplaceAll(s, "Option+", "⌥ ")
 		s = strings.ReplaceAll(s, "Shift+", "⇧ ")
@@ -8338,7 +8450,11 @@ func (a *DesktopApp) handleShowNumberBadges() bool {
 			a.sandboxMu.RUnlock()
 			meta = lookupDisplayMeta(metas, dispID, geom)
 		}
-		targets, badges := BuildNumberedTargets(snap.Elements, win.Bounds, meta.Origin, geom.OverlayInset, geom.LogicalSize, MaxNumberBadges)
+		var excludeRects []domain.Rect
+		if fn, ok := a.onVisibleBarRectsFn.Load().(func() []domain.Rect); ok && fn != nil {
+			excludeRects = fn()
+		}
+		targets, badges := BuildNumberedTargetsExcluding(snap.Elements, win.Bounds, meta.Origin, geom.OverlayInset, geom.LogicalSize, excludeRects, MaxNumberBadges)
 		if len(targets) == 0 {
 			postQuickInput(func() {
 				lang := LangZH
@@ -8389,14 +8505,88 @@ func (a *DesktopApp) clearNumberBadges() {
 	a.numberBadgeTimerMu.Unlock()
 }
 
+func (a *DesktopApp) clearNumberBadgesIfGen(gen uint64, idx int) {
+	if a == nil {
+		return
+	}
+	a.numberBadgeTimerMu.Lock()
+	if a.numberBadges.ConsumeIfGen(gen, idx) {
+		a.stopNumberBadgeTimerLocked()
+		if a.OverlayManager != nil {
+			a.OverlayManager.ClearNumberedBadges()
+		}
+	}
+	a.numberBadgeTimerMu.Unlock()
+}
+
+func (a *DesktopApp) cancelActiveWorkflow() {
+	if a == nil {
+		return
+	}
+	a.workflowMu.Lock()
+	cancel := a.workflowCancel
+	a.workflowCancel = nil
+	a.workflowMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (a *DesktopApp) syncBarExecState(paused, waiting bool, doneText string) {
+	if a == nil || a.Dispatcher == nil {
+		return
+	}
+	if a.LiveBar != nil {
+		a.Dispatcher.Post(WindowRoleLiveBar, func() {
+			if a.LiveBar == nil {
+				return
+			}
+			if a.LiveBar.PausedTakeover != nil {
+				a.LiveBar.PausedTakeover.Set(paused)
+			}
+			if a.LiveBar.WaitingForUser != nil {
+				a.LiveBar.WaitingForUser.Set(waiting)
+			}
+			if a.LiveBar.DoneNotice != nil && doneText != "" {
+				a.LiveBar.DoneNotice.Set(doneText)
+			} else if a.LiveBar.DoneNotice != nil && (paused || waiting) {
+				a.LiveBar.DoneNotice.Set("")
+			}
+		})
+	}
+	if a.QuickInput != nil {
+		a.Dispatcher.Post(WindowRoleQuickInput, func() {
+			if a.QuickInput == nil {
+				return
+			}
+			if a.QuickInput.PausedTakeover != nil {
+				a.QuickInput.PausedTakeover.Set(paused)
+			}
+			if a.QuickInput.WaitingForUser != nil {
+				a.QuickInput.WaitingForUser.Set(waiting)
+			}
+			if a.QuickInput.DoneNotice != nil && doneText != "" {
+				a.QuickInput.DoneNotice.Set(doneText)
+			} else if a.QuickInput.DoneNotice != nil && (paused || waiting) {
+				a.QuickInput.DoneNotice.Set("")
+			}
+		})
+	}
+}
+
 // dispatchOpenskyCommand executes parsed zero-LLM Opensky v0.9.9 built-in commands locally via
 // uiclient.LauncherClient (MsgUserIntent), strictly preserving NUM-3/NUM-4 (local ForceApproval,
-// badges retained on cancel/timeout, invalid numbers never forwarded to LLM) and FLOW-5.
+// badges retained on cancel/timeout, invalid numbers never forwarded to LLM), authentic origin
+// propagation (typing vs voice), and FLOW-5.
 func (a *DesktopApp) dispatchOpenskyCommand(cmd control.ParsedOpenskyCommand, openChecks func()) (bool, string) {
 	if a == nil {
 		return false, ""
 	}
 	lang := a.currentLangSnapshot()
+	origin := strings.ToLower(strings.TrimSpace(cmd.InputOrigin))
+	if origin != "voice" {
+		origin = "typing"
+	}
 	switch cmd.Op {
 	case "show_numbers":
 		return a.handleShowNumberBadges(), ""
@@ -8415,7 +8605,7 @@ func (a *DesktopApp) dispatchOpenskyCommand(cmd control.ParsedOpenskyCommand, op
 		if cmd.InvalidNumber {
 			return false, fmt.Sprintf(v078For(lang).NumberBadgeNotFoundFmt, cmd.Number, MaxNumberBadges)
 		}
-		target, total, winID, winPID, found := a.numberBadges.LookupWithMeta(cmd.Number, time.Now())
+		target, total, winID, winPID, gen, found := a.numberBadges.LookupWithMetaAndGen(cmd.Number, time.Now())
 		if total == 0 {
 			return true, v078For(lang).NumberBadgesExpiredOrEmptyHint
 		}
@@ -8449,18 +8639,23 @@ func (a *DesktopApp) dispatchOpenskyCommand(cmd control.ParsedOpenskyCommand, op
 			WindowID: winID,
 			PID:      winPID,
 		}
-		// NUM-3: keep badges visible while approval sheet is open so cancel/timeout permits retry.
-		go func(client *uiclient.LauncherClient, spec uiclient.NumberClickTarget) {
+		// NUM-3: keep badges visible while approval sheet is open so cancel/timeout permits retry,
+		// and consume only the matching badge generation on success.
+		go func(client *uiclient.LauncherClient, spec uiclient.NumberClickTarget, orig string, badgeGen uint64) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			if _, err := client.SendNumberClick(ctx, spec, "typing"); err != nil {
+			if _, err := client.SendNumberClick(ctx, spec, orig); err != nil {
 				a.Logger.Warn("number click cancelled or failed", "num", spec.Number, "err", err)
 				return
 			}
-			a.clearNumberBadges()
-		}(lc, nt)
+			a.clearNumberBadgesIfGen(badgeGen, spec.Number)
+		}(lc, nt, origin, gen)
 		return true, ""
 	case "voice_approval":
+		// Strictly reject non-voice origin so typing "allow"/"no"/"stop" never approves/denies a sheet.
+		if origin != "voice" {
+			return false, ""
+		}
 		a.ipcMu.Lock()
 		lc := a.launcherClient
 		a.ipcMu.Unlock()
@@ -8483,13 +8678,30 @@ func (a *DesktopApp) dispatchOpenskyCommand(cmd control.ParsedOpenskyCommand, op
 		if lc == nil {
 			return true, copyFor(lang).ExecErrNoLauncher
 		}
-		go func(client *uiclient.LauncherClient, c control.ParsedOpenskyCommand) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if _, err := client.SendWorkflowCommand(ctx, c.Op, c.WorkflowName, c.WorkflowSteps, c.WorkflowVars, "typing"); err != nil {
+		// Use a cancellable 10-minute task context (cancelled by Stop) so 24s approval sheets never expire early (Codex P1-6).
+		wfCtx, wfCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		a.workflowMu.Lock()
+		a.workflowGen++
+		myWFGen := a.workflowGen
+		prevCancel := a.workflowCancel
+		a.workflowCancel = wfCancel
+		a.workflowMu.Unlock()
+		if prevCancel != nil {
+			prevCancel()
+		}
+		go func(ctx context.Context, cancel context.CancelFunc, gen uint64, client *uiclient.LauncherClient, c control.ParsedOpenskyCommand, orig string) {
+			defer func() {
+				cancel()
+				a.workflowMu.Lock()
+				if a.workflowGen == gen {
+					a.workflowCancel = nil
+				}
+				a.workflowMu.Unlock()
+			}()
+			if _, err := client.SendWorkflowCommand(ctx, c.Op, c.WorkflowName, c.WorkflowSteps, c.WorkflowVars, orig); err != nil {
 				a.Logger.Warn("workflow command failed", "op", c.Op, "err", err)
 			}
-		}(lc, cmd)
+		}(wfCtx, wfCancel, myWFGen, lc, cmd, origin)
 		return true, ""
 	case "open", "scroll", "press", "click", "double_click", "right_click", "type_literal", "label", "point_to", "screenshot", "record":
 		a.ipcMu.Lock()
@@ -8504,18 +8716,28 @@ func (a *DesktopApp) dispatchOpenskyCommand(cmd control.ParsedOpenskyCommand, op
 		} else if len(cmd.Keys) > 0 && arg == "" {
 			arg = strings.Join(cmd.Keys, "+")
 		}
-		go func(client *uiclient.LauncherClient, op, aVal string, amt int) {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		go func(client *uiclient.LauncherClient, op, aVal string, amt int, orig string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			if _, err := client.SendBuiltInIntent(ctx, uiclient.BuiltInIntent{
-				InputOrigin: "typing",
+				InputOrigin: orig,
 				Op:          op,
 				Arg:         aVal,
 				Amount:      amt,
 			}); err != nil {
 				a.Logger.Warn("built-in intent failed", "op", op, "err", err)
+				return
 			}
-		}(lc, cmd.Op, arg, cmd.Amount)
+			// CMD-5: record ScrollMemory ONLY after scroll dispatch succeeds.
+			if op == "scroll" && (aVal == "up" || aVal == "down") && a.Dispatcher != nil {
+				now := time.Now()
+				a.Dispatcher.Post(WindowRoleQuickInput, func() {
+					if a.QuickInput != nil {
+						a.QuickInput.ScrollMem = &control.ScrollMemory{Direction: aVal, At: now}
+					}
+				})
+			}
+		}(lc, cmd.Op, arg, cmd.Amount, origin)
 		return true, ""
 	default:
 		return false, ""
@@ -8529,7 +8751,7 @@ func (a *DesktopApp) resolveFollowUpOrBadgePrompt(raw string) (resolved string, 
 	now := time.Now()
 	lang := a.currentLangSnapshot()
 	if idx, mode, ok := ParseNumberClickCommand(raw); ok {
-		target, total, winID, winPID, found := a.numberBadges.LookupWithMeta(idx, now)
+		target, total, winID, winPID, gen, found := a.numberBadges.LookupWithMetaAndGen(idx, now)
 		if total == 0 {
 			// Fail closed: never leak "click N" / "点击 N" to the cloud LLM when badges are empty or expired.
 			return "", true, v078For(lang).NumberBadgesExpiredOrEmptyHint
@@ -8564,15 +8786,15 @@ func (a *DesktopApp) resolveFollowUpOrBadgePrompt(raw string) (resolved string, 
 				WindowID: winID,
 				PID:      winPID,
 			}
-			go func(client *uiclient.LauncherClient, spec uiclient.NumberClickTarget) {
+			go func(client *uiclient.LauncherClient, spec uiclient.NumberClickTarget, badgeGen uint64) {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
-				if _, err := client.SendNumberClick(ctx, spec, "typing"); err != nil {
+				if _, err := client.SendNumberClick(ctx, spec, "voice"); err != nil {
 					a.Logger.Warn("number click cancelled or failed", "num", spec.Number, "err", err)
 					return
 				}
-				a.clearNumberBadges()
-			}(lc, nt)
+				a.clearNumberBadgesIfGen(badgeGen, spec.Number)
+			}(lc, nt, gen)
 			return "", true, ""
 		}
 		a.clearNumberBadges()
@@ -9480,6 +9702,7 @@ func (a *DesktopApp) verifyAndApplyOnboardingPlatformWithGen(
 		if patchErr != nil {
 			return latest, patchErr
 		}
+		config.ApplyAISwitchSafetyResets(&next)
 		finalRoleCodes = roleCodes
 		return next, nil
 	}, updates, secretDeletes)
@@ -9515,6 +9738,10 @@ func (a *DesktopApp) verifyAndApplyOnboardingPlatformWithGen(
 			a.Onboarding.APIKeyDraft.Set("")
 			a.Onboarding.SecondaryKeyDraft.Set("")
 			a.Onboarding.SetProbeStatus(localizedOnboardingVerifyStatus(lang, "connected", spec.DisplayName, "", latency.Milliseconds()), false)
+			if a.Core != nil && a.Onboarding.Step != nil && a.Onboarding.Step.Peek() == control.OnboardingStepProviderSetup {
+				nextStep := a.Core.AdvanceOnboardingFromProvider(false)
+				a.Onboarding.Step.Set(nextStep)
+			}
 		})
 		a.Dispatcher.Post(WindowRoleSettings, func() {
 			if a.Settings != nil {
@@ -10467,6 +10694,7 @@ func (a *DesktopApp) applyOnboardingLocalBackend(backend, endpoint, apiKey, mode
 			next.Planner.CLIBridgeModel = ""
 			next.Planner.CLIBridgeTier2OptIn = false
 			next.Fallback.Enabled = false
+			config.ApplyAISwitchSafetyResets(&next)
 			return next, nil
 		}, updates, deletes)
 		a.providerCommitMu.Unlock()
@@ -10810,6 +11038,7 @@ func (a *DesktopApp) switchAIModel(cardID string, openSetup func(config.Platform
 		if patchErr != nil {
 			return latest, patchErr
 		}
+		config.ApplyAISwitchSafetyResets(&patched)
 		return patched, nil
 	}, nil, nil)
 	if saveErr != nil {
@@ -11608,7 +11837,7 @@ func (a *DesktopApp) Run() error {
 		closeIslandSheet := func() {
 			closeIslandSheetWithMode(false)
 		}
-		openIslandSheetWithOptions := func(initialMode IslandSheetMode, clearTransient bool) {
+		openIslandSheetWithPage := func(initialMode IslandSheetMode, clearTransient bool, targetQSPage *QuickSettingsPage) {
 			a.islandOpenGen.Add(1)
 			a.cancelIslandDoneTimer()
 			wasActive := a.islandHandoff.IsActive()
@@ -11627,6 +11856,14 @@ func (a *DesktopApp) Run() error {
 			if !wasActive {
 				liveWin.Hide()
 			}
+			// Set QuickSettings subpage synchronously BEFORE DesiredSizePeek()/SetSize so frame 1 sizes accurately.
+			if initialMode == IslandModeSettings && a.QuickInput.QuickSettings != nil {
+				page := QSRoot
+				if targetQSPage != nil {
+					page = *targetQSPage
+				}
+				a.QuickInput.QuickSettings.goPage(page)
+			}
 			a.Dispatcher.Post(WindowRoleQuickInput, func() {
 				if clearTransient {
 					if a.QuickInput.ErrorText != nil {
@@ -11641,9 +11878,6 @@ func (a *DesktopApp) Run() error {
 				}
 				if a.QuickInput.Mode != nil {
 					a.QuickInput.Mode.Set(initialMode)
-				}
-				if initialMode == IslandModeSettings && a.QuickInput.QuickSettings != nil && a.QuickInput.QuickSettings.Page != nil {
-					a.QuickInput.QuickSettings.Page.Set(QSRoot)
 				}
 				if initialMode == IslandModePrompt {
 					a.QuickInput.FocusInput()
@@ -11673,9 +11907,39 @@ func (a *DesktopApp) Run() error {
 				a.triggerTrayRefresh()
 			}
 		}
-		openIslandSheet := func(initialMode IslandSheetMode) {
-			openIslandSheetWithOptions(initialMode, true)
+		openIslandSheetWithOptions := func(initialMode IslandSheetMode, clearTransient bool) {
+			openIslandSheetWithPage(initialMode, clearTransient, nil)
 		}
+		openIslandSheet := func(initialMode IslandSheetMode) {
+			openIslandSheetWithPage(initialMode, true, nil)
+		}
+		a.onVisibleBarRectsFn.Store(func() []domain.Rect {
+			var rects []domain.Rect
+			if a.islandHandoff.IsActive() && inputWin != nil {
+				ix, iy := inputWin.Position()
+				iw, ih := inputWin.Size()
+				if iw > 0 && ih > 0 {
+					rects = append(rects, domain.Rect{X: float64(ix), Y: float64(iy), Width: float64(iw), Height: float64(ih)})
+				}
+			} else if a.liveBarVisible.Load() && liveWin != nil {
+				lx, ly := liveWin.Position()
+				lw, lh := liveWin.Size()
+				if lw > 0 && lh > 0 {
+					rects = append(rects, domain.Rect{X: float64(lx), Y: float64(ly), Width: float64(lw), Height: float64(lh)})
+				}
+			}
+			return rects
+		})
+		a.onReorderBarsAboveOverlay.Store(func() {
+			if quitting.Load() {
+				return
+			}
+			if a.islandHandoff.IsActive() && inputWin != nil {
+				inputWin.Show()
+			} else if a.liveBarVisible.Load() && liveWin != nil {
+				liveWin.ShowInactive()
+			}
+		})
 		a.QuickInput.OnDesiredSize = func(w, h int) {
 			var wa domain.Rect
 			if cx, ay, anchorWA, ok := a.islandHandoff.PeekAnchor(); ok && anchorWA.Valid() {
@@ -11993,6 +12257,9 @@ func (a *DesktopApp) Run() error {
 				w.SetIgnoreMouseEvents(true)
 				w.Show()
 				shown.Store(true)
+				if fn, ok := a.onReorderBarsAboveOverlay.Load().(func()); ok && fn != nil {
+					fn()
+				}
 			}
 			var syncQueued atomic.Bool
 			var scheduleSync func()
@@ -12017,6 +12284,9 @@ func (a *DesktopApp) Run() error {
 								w.SetIgnoreMouseEvents(true)
 								w.Show()
 								shown.Store(true)
+								if fn, ok := a.onReorderBarsAboveOverlay.Load().(func()); ok && fn != nil {
+									fn()
+								}
 							} else {
 								w.Hide()
 								shown.Store(false)
@@ -12247,12 +12517,8 @@ func (a *DesktopApp) Run() error {
 			// 2A: ALL user Settings entries open the 352px inline Night-Blue Settings Sheet —
 			// NEVER spawning the legacy 1040x680 7-Tab settingsWin.
 			_ = settingsWin
-			openIslandSheet(IslandModeSettings)
-			a.Dispatcher.Post(WindowRoleQuickInput, func() {
-				if a.QuickInput != nil && a.QuickInput.QuickSettings != nil {
-					a.QuickInput.QuickSettings.goPage(page)
-				}
-			})
+			p := page
+			openIslandSheetWithPage(IslandModeSettings, true, &p)
 		}
 		openControlCenter := func(tab SettingsTab) {
 			switch tab {
@@ -12830,6 +13096,18 @@ func (a *DesktopApp) Run() error {
 		}
 		a.LiveBar.OnOpenReplay = openReplay
 		a.LiveBar.OnIssueAction = executeIssueAction
+		a.LiveBar.OnCarryOn = func() {
+			a.syncBarExecState(false, false, "")
+			a.enqueueSessionAction(func() {
+				if a.Core == nil {
+					return
+				}
+				if _, err := a.Core.ResumePausedSession(); err != nil && a.Logger != nil {
+					a.Logger.Warn("carry on resume paused session failed", "err", err)
+				}
+			})
+		}
+		a.QuickInput.OnCarryOn = a.LiveBar.OnCarryOn
 
 		// Wire Control Center tabs & instant preferences cleanly onto authoritative handlers.
 		a.Settings.OnLangPrefChange = func(pref Language) {
@@ -13630,10 +13908,14 @@ func (a *DesktopApp) Run() error {
 				qs.AIConfigured.Set(ready)
 				qs.AISummary.Set(summary)
 				if qs.ActiveProviderName != nil {
-					qs.ActiveProviderName.Set(string(cfg.Provider.Active))
+					qs.ActiveProviderName.Set(localizedProviderDisplayName(lang, cfg))
 				}
 				if qs.ActiveProviderID != nil {
-					qs.ActiveProviderID.Set(string(cfg.Provider.Active))
+					pid := string(cfg.Provider.Active)
+					if cfg.Planner.CLIBridge == config.CLIBridgeCodex {
+						pid = "chatgpt"
+					}
+					qs.ActiveProviderID.Set(pid)
 				}
 				if qs.ChatGPTFastMode != nil {
 					qs.ChatGPTFastMode.Set(cfg.Provider.ChatGPTFastMode)
@@ -13642,7 +13924,11 @@ func (a *DesktopApp) Run() error {
 					qs.LiveConversation.Set(cfg.Provider.LiveConversation)
 				}
 				if qs.LiveConversationCapable != nil {
-					qs.LiveConversationCapable.Set(cfg.Provider.Active == config.ProviderGemini || cfg.Provider.Active == config.ProviderOpenAI)
+					qs.LiveConversationCapable.Set(
+						cfg.Provider.Active == config.ProviderGemini ||
+							cfg.Provider.Active == config.ProviderOpenAI ||
+							(cfg.Provider.Active == config.ProviderCustom && strings.Contains(strings.ToLower(cfg.Provider.CustomBaseURL), "openrouter.ai")),
+					)
 				}
 				if qs.ChatGPTLocalSTT != nil {
 					qs.ChatGPTLocalSTT.Set(cfg.Provider.ChatGPTLocalSTT)
@@ -13700,7 +13986,7 @@ func (a *DesktopApp) Run() error {
 				qs.CloudConsentSummary.Set(consentSummary)
 				qs.SessionBudgetSummary.Set(budgetSummary)
 				if qs.WindowLockEnabled != nil {
-					qs.WindowLockEnabled.Set(a.windowLockEnabled.Load())
+					qs.WindowLockEnabled.Set(a.windowLockEnabled.Load() || cfg.UI.OneWindowOnly)
 				}
 				if qs.LockedAppLabel != nil {
 					qs.LockedAppLabel.Set(a.currentLockedAppLabel())
@@ -13769,24 +14055,59 @@ func (a *DesktopApp) Run() error {
 			}
 			qs.OnSwitchAPIKey = func(provider config.PlatformID, key string) {
 				go func() {
-					cur := a.Core.Config()
-					next, _, err := config.BuildPlatformConfigPatch(cur, provider, "", "", cur.Provider.WorkspaceID)
-					if err != nil {
+					postFeedback := func(msg string) {
 						a.Dispatcher.Post(WindowRoleQuickInput, func() {
 							if qs.SwitchFeedback != nil {
-								qs.SwitchFeedback.Set(localizedSettingsError(a.currentLangSnapshot(), err))
+								qs.SwitchFeedback.Set(msg)
 							}
 						})
+					}
+					trimmedKey := strings.TrimSpace(key)
+					spec, ok := config.LookupPlatform(provider)
+					if !ok || trimmedKey == "" {
+						postFeedback(localizedSettingsError(a.currentLangSnapshot(), errors.New("missing api key or unsupported provider")))
 						return
 					}
-					if spec, ok := config.LookupPlatform(provider); ok {
-						_ = a.Core.SaveAPIKey(spec.PrimaryKey, []byte(key))
+					cur := a.Core.Config()
+					preview, _, err := config.BuildPlatformConfigPatch(cur, provider, "", "", cur.Provider.WorkspaceID)
+					if err != nil {
+						postFeedback(localizedSettingsError(a.currentLangSnapshot(), err))
+						return
 					}
-					config.ApplyAISwitchSafetyResets(&next)
-					_, _ = a.Core.SaveConfigPatch(func(c *config.Config) {
-						*c = next
-					})
+					// Preflight reachability/auth BEFORE mutating persisted active config or secrets (AI-6).
+					keyBytes := []byte(trimmedKey)
+					defer config.ZeroBytes(keyBytes)
+					probeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					_, probeErr := a.Core.testProviderConnection(probeCtx, preview, spec.PrimaryKey, keyBytes, false)
+					cancel()
+					if probeErr != nil {
+						postFeedback(localizedSettingsError(a.currentLangSnapshot(), probeErr))
+						return
+					}
+					updates := map[config.SecretKey][]byte{spec.PrimaryKey: bytes.Clone(keyBytes)}
+					defer config.ZeroBytes(updates[spec.PrimaryKey])
+					var secretDeletes []config.SecretKey
+					if spec.PrimaryKey != config.SecretKeyCustomAPIKey {
+						secretDeletes = []config.SecretKey{config.SecretKeyCustomAPIKey}
+					}
+					a.providerCommitMu.Lock()
+					_, commitErr := a.Core.CommitPlatformBundleFromLatest(func(latest config.Config) (config.Config, error) {
+						next, _, patchErr := config.BuildPlatformConfigPatch(latest, provider, "", "", latest.Provider.WorkspaceID)
+						if patchErr != nil {
+							return latest, patchErr
+						}
+						config.ApplyAISwitchSafetyResets(&next)
+						return next, nil
+					}, updates, secretDeletes)
+					a.providerCommitMu.Unlock()
+					if commitErr != nil {
+						postFeedback(localizedSettingsError(a.currentLangSnapshot(), commitErr))
+						return
+					}
 					a.Dispatcher.Post(WindowRoleQuickInput, func() {
+						if qs.SwitchFeedback != nil {
+							qs.SwitchFeedback.Set("")
+						}
 						if qs.SwitchKeyInput != nil {
 							qs.SwitchKeyInput.Set("")
 						}
@@ -13798,27 +14119,71 @@ func (a *DesktopApp) Run() error {
 			}
 			qs.OnSwitchCustomServer = func(serverURL, model, optionalKey string) {
 				go func() {
-					normURL, _, err := config.ValidateCustomServerURL(serverURL)
-					if err != nil {
+					postFeedback := func(msg string) {
 						a.Dispatcher.Post(WindowRoleQuickInput, func() {
 							if qs.SwitchFeedback != nil {
-								qs.SwitchFeedback.Set(err.Error())
+								qs.SwitchFeedback.Set(msg)
 							}
 						})
+					}
+					normURL, _, err := config.ValidateCustomServerURL(serverURL)
+					if err != nil {
+						postFeedback(err.Error())
 						return
 					}
-					_, _ = a.Core.SaveConfigPatch(func(c *config.Config) {
-						c.Provider.Active = config.ProviderCustom
-						c.Provider.CustomBaseURL = normURL
-						if strings.TrimSpace(model) != "" {
-							c.Provider.CustomModel = strings.TrimSpace(model)
+					trimmedModel := strings.TrimSpace(model)
+					trimmedKey := strings.TrimSpace(optionalKey)
+					// Preflight custom server /models BEFORE committing active config.
+					probeCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+					models, probeErr := probeOpenAICompatModels(probeCtx, normURL, trimmedKey)
+					cancel()
+					if probeErr != nil {
+						postFeedback(probeErr.Error())
+						return
+					}
+					if trimmedModel == "" && len(models) > 0 {
+						trimmedModel = models[0]
+					}
+					var updates map[config.SecretKey][]byte
+					var secretDeletes []config.SecretKey
+					if trimmedKey != "" {
+						tok := []byte(trimmedKey)
+						updates = map[config.SecretKey][]byte{config.SecretKeyCustomAPIKey: tok}
+						defer config.ZeroBytes(tok)
+					} else {
+						cur := a.Core.Config()
+						prevOrigin := normalizedOriginFromURL(cur.Provider.CustomBaseURL)
+						nextOrigin := normalizedOriginFromURL(normURL)
+						if prevOrigin != "" && nextOrigin != "" && prevOrigin != nextOrigin {
+							secretDeletes = []config.SecretKey{config.SecretKeyCustomAPIKey}
 						}
-						config.ApplyAISwitchSafetyResets(c)
-					})
-					if strings.TrimSpace(optionalKey) != "" {
-						_ = a.Core.SaveAPIKey(config.SecretKeyCustomAPIKey, []byte(strings.TrimSpace(optionalKey)))
+					}
+					a.providerCommitMu.Lock()
+					_, commitErr := a.Core.CommitPlatformBundleFromLatest(func(latest config.Config) (config.Config, error) {
+						next := latest.Clone()
+						next.Provider.Active = config.ProviderCustom
+						next.Provider.CustomProtocol = config.CustomProtocolOpenAI
+						next.Provider.CustomBaseURL = normURL
+						if trimmedModel != "" {
+							next.Provider.CustomModel = trimmedModel
+						}
+						next.Planner.CLIBridge = config.CLIBridgeNone
+						next.Planner.CLIBridgeModel = ""
+						config.ApplyAISwitchSafetyResets(&next)
+						return next, nil
+					}, updates, secretDeletes)
+					a.providerCommitMu.Unlock()
+					if commitErr != nil {
+						postFeedback(localizedSettingsError(a.currentLangSnapshot(), commitErr))
+						return
 					}
 					a.Dispatcher.Post(WindowRoleQuickInput, func() {
+						if qs.SwitchFeedback != nil {
+							qs.SwitchFeedback.Set("")
+						}
+						if qs.SwitchKeyInput != nil {
+							qs.SwitchKeyInput.Set("")
+						}
 						qs.goPage(QSYourAI)
 					})
 					syncQuickSettings()
@@ -13866,6 +14231,45 @@ func (a *DesktopApp) Run() error {
 				}()
 			}
 			qs.OnShortcutRecordCommit = func(accel string) {
+				wantStop := a.Core.Config().UI.EffectiveEmergencyStopHotkey()
+				if conflict, owner := config.DetectHotkeyConflict(accel); conflict {
+					a.Dispatcher.Post(WindowRoleQuickInput, func() {
+						if qs.ShortcutConflictText != nil {
+							qs.ShortcutConflictText.Set(fmt.Sprintf("%s (%s)", owner, accel))
+						}
+						if qs.ShortcutFallbackOption != nil {
+							qs.ShortcutFallbackOption.Set("Alt+Space")
+						}
+						if qs.ShortcutLabel != nil {
+							qs.ShortcutLabel.Set(formatShortcutDisplayLabel(effectiveOpenskyPTTHotkey(a.Core.Config().UI)))
+						}
+					})
+					return
+				}
+				if fn, ok := a.onRebindGlobalShortcutFn.Load().(func(string, string) error); ok && fn != nil {
+					if err := fn(accel, wantStop); err != nil {
+						a.Dispatcher.Post(WindowRoleQuickInput, func() {
+							if qs.ShortcutConflictText != nil {
+								qs.ShortcutConflictText.Set(localizedSettingsError(a.currentLangSnapshot(), err))
+							}
+							if qs.ShortcutFallbackOption != nil {
+								qs.ShortcutFallbackOption.Set("Alt+Space")
+							}
+							if qs.ShortcutLabel != nil {
+								qs.ShortcutLabel.Set(formatShortcutDisplayLabel(effectiveOpenskyPTTHotkey(a.Core.Config().UI)))
+							}
+						})
+						return
+					}
+				}
+				a.Dispatcher.Post(WindowRoleQuickInput, func() {
+					if qs.ShortcutConflictText != nil {
+						qs.ShortcutConflictText.Set("")
+					}
+					if qs.ShortcutFallbackOption != nil {
+						qs.ShortcutFallbackOption.Set("")
+					}
+				})
 				go func() {
 					_ = a.Core.SaveUIPatch(func(u *config.UIConfig) {
 						u.TogglePTTHotkey = accel
@@ -14172,8 +14576,49 @@ func (a *DesktopApp) Run() error {
 				openSettings()
 			}
 			qs.OnCheckUpdates = func() {
-				closeIslandSheet()
-				openAbout()
+				if qs.UpdateChecking != nil && qs.UpdateChecking.Peek() {
+					return
+				}
+				disclosed := (qs.GitHubUpdateDisclosed != nil && qs.GitHubUpdateDisclosed.Peek()) || a.Core.Config().UI.GitHubUpdateDisclosed
+				if !disclosed {
+					if qs.UpdateStatusLabel != nil {
+						qs.UpdateStatusLabel.Set(osCopyFor(a.currentLangSnapshot()).MoreUpdatesGitHubNote)
+					}
+					return
+				}
+				langNow := a.currentLangSnapshot()
+				if qs.UpdateChecking != nil {
+					qs.UpdateChecking.Set(true)
+				}
+				if qs.UpdateStatusLabel != nil {
+					qs.UpdateStatusLabel.Set(osCopyFor(langNow).Checking)
+				}
+				go func() {
+					_ = a.Core.SaveUIPatch(func(u *config.UIConfig) {
+						u.GitHubUpdateDisclosed = true
+					})
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					res := config.CheckLatestReleaseOptIn(ctx, AppVersion, true)
+					a.Dispatcher.Post(WindowRoleQuickInput, func() {
+						if qs.UpdateChecking != nil {
+							qs.UpdateChecking.Set(false)
+						}
+						if qs.UpdateStatusLabel == nil {
+							return
+						}
+						l := a.currentLangSnapshot()
+						if res.Error != "" {
+							qs.UpdateStatusLabel.Set(v041Text(l, "check_failed") + res.Error)
+							return
+						}
+						if res.UpdateAvail {
+							qs.UpdateStatusLabel.Set(fmt.Sprintf(v041Text(l, "update_avail_fmt"), res.LatestVersion, res.CurrentVersion))
+							return
+						}
+						qs.UpdateStatusLabel.Set(fmt.Sprintf(v041Text(l, "up_to_date_fmt"), res.CurrentVersion))
+					})
+				}()
 			}
 			qs.OnRerunOnboarding = func() {
 				closeIslandSheet()
@@ -14209,8 +14654,52 @@ func (a *DesktopApp) Run() error {
 		}
 
 		runVisualSandboxWithCallback := func(sandboxID string, onResult func(err error)) {
-			// 2A: legacy sandboxWin UI window cut; preserve callback contract without spawning legacy window.
+			// 2A: legacy sandboxWin UI window cut; execute an observable live visual mark preview
+			// on OverlayManager so Practice Coach tasks visibly run and fail closed if unavailable.
 			_ = sandboxWin
+			if a.OverlayManager == nil {
+				if onResult != nil {
+					onResult(errors.New("overlay manager unavailable"))
+				}
+				return
+			}
+			dispID := a.primaryOverlayDisplayID()
+			if dispID == "" {
+				dispID = tutor.SandboxFlyerDisplayID
+			}
+			geom, ok := a.OverlayManager.DisplayOverlayGeometry(dispID)
+			if !ok || geom.LogicalSize.Width <= 0 || geom.LogicalSize.Height <= 0 {
+				geom = tutor.OverlayGeometry{LogicalSize: domain.Size{Width: 1280, Height: 800}}
+			}
+			cx := geom.LogicalSize.Width * 0.5
+			cy := geom.LogicalSize.Height * 0.42
+			label := "Practice"
+			if sandboxID == tutor.SandboxMockFormID {
+				label = "Safety check"
+			} else if sandboxID == tutor.SandboxGuideFinderID {
+				label = "Guide"
+			}
+			ep := a.Epochs.Current()
+			tok := a.OverlayManager.ApplyExecutionVisual(ep, dispID, &ActionFeedbackVisual{
+				Phase:      "completed",
+				ActionKind: "click",
+				Target:     domain.Point{X: cx, Y: cy},
+				Progress:   1.0,
+				PillAlpha:  1.0,
+				BadgeText:  label,
+				Lang:       a.currentLangSnapshot(),
+			})
+			if tok == 0 {
+				if onResult != nil {
+					onResult(errors.New("unable to render practice overlay mark"))
+				}
+				return
+			}
+			time.AfterFunc(1400*time.Millisecond, func() {
+				if a.OverlayManager != nil {
+					a.OverlayManager.ClearExecutionVisualIfToken(tok)
+				}
+			})
 			if onResult != nil {
 				onResult(nil)
 			}
@@ -14222,6 +14711,227 @@ func (a *DesktopApp) Run() error {
 		a.Settings.OnRunSandbox = runVisualSandbox
 
 		a.Onboarding.OnOpenExecPermSettings = openExecPermSettings
+		a.Onboarding.OnOpenAccessSettings = func(target string) {
+			if target == "screen" {
+				executeIssueAction(control.ActionOpenScreenSettings)
+				return
+			}
+			if target == "accessibility" && a.Onboarding.ShowExecPermRows {
+				openExecPermSettings("accessibility")
+			}
+		}
+		a.Onboarding.OnOpenAtLoginChange = func(enabled bool) {
+			if a.opts.SmokeExit {
+				return
+			}
+			if err := mygo.App.SetOpenAtLogin(enabled); err != nil {
+				a.Logger.Warn("onboarding update open-at-login failed", "err", err)
+				actual := mygo.App.OpenAtLogin()
+				a.Dispatcher.Post(WindowRoleOnboarding, func() {
+					if a.Onboarding != nil && a.Onboarding.OpenAtLogin != nil {
+						a.Onboarding.OpenAtLogin.Set(actual)
+					}
+				})
+				return
+			}
+			a.Dispatcher.Post(WindowRoleQuickInput, func() {
+				if a.QuickInput != nil && a.QuickInput.QuickSettings != nil && a.QuickInput.QuickSettings.OpenAtLogin != nil {
+					a.QuickInput.QuickSettings.OpenAtLogin.Set(enabled)
+				}
+			})
+		}
+		a.Onboarding.OnAdvanceMic = func(skipped bool) {
+			step := a.Core.AdvanceOnboardingFromMic(skipped)
+			a.Onboarding.StatusMessage.Set("")
+			a.Onboarding.Step.Set(step)
+		}
+		a.Onboarding.OnAdvanceVoiceTry = func(heard bool) {
+			step := a.Core.AdvanceOnboardingFromVoiceTry(heard)
+			a.Onboarding.StatusMessage.Set("")
+			a.Onboarding.Step.Set(step)
+		}
+		a.Onboarding.OnAdvanceShortcut = func() {
+			step := a.Core.AdvanceOnboardingFromShortcut()
+			a.Onboarding.StatusMessage.Set("")
+			a.Onboarding.Step.Set(step)
+		}
+		a.Onboarding.OnAdvancePractice = func() {
+			step := a.Core.AdvanceOnboardingFromPractice()
+			a.Onboarding.StatusMessage.Set("")
+			a.Onboarding.Step.Set(step)
+		}
+		a.Onboarding.OnConnectServer = func(rawURL, apiKey string) {
+			normURL, insecureLAN, err := config.ValidateCustomServerURL(rawURL)
+			if err != nil {
+				a.Dispatcher.Post(WindowRoleOnboarding, func() {
+					if a.Onboarding != nil {
+						a.Onboarding.ServerNoAnswer.Set(true)
+						a.Onboarding.ServerConnected.Set(false)
+						a.Onboarding.StatusMessage.Set(err.Error())
+					}
+				})
+				return
+			}
+			if insecureLAN {
+				a.Dispatcher.Post(WindowRoleOnboarding, func() {
+					if a.Onboarding != nil && a.Onboarding.StatusMessage != nil {
+						a.Onboarding.StatusMessage.Set(openskyCopyFor(a.Onboarding.Lang.Get(), runtime.GOOS).ServerLANWarn)
+					}
+				})
+			}
+			go func(u, key string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				defer cancel()
+				models, probeErr := probeOpenAICompatModels(ctx, u, strings.TrimSpace(key))
+				if probeErr != nil {
+					a.Dispatcher.Post(WindowRoleOnboarding, func() {
+						if a.Onboarding == nil {
+							return
+						}
+						a.Onboarding.ServerConnected.Set(false)
+						a.Onboarding.ServerNoAnswer.Set(true)
+						a.Onboarding.ServerModels.Set(nil)
+					})
+					return
+				}
+				a.Dispatcher.Post(WindowRoleOnboarding, func() {
+					if a.Onboarding == nil {
+						return
+					}
+					a.Onboarding.ServerNoAnswer.Set(false)
+					a.Onboarding.ServerConnected.Set(true)
+					a.Onboarding.ServerModels.Set(models)
+					if len(models) == 1 {
+						a.Onboarding.ServerSelectedModel.Set(models[0])
+						a.Onboarding.ServerManualModelMode.Set(false)
+					} else if len(models) > 1 {
+						a.Onboarding.ServerSelectedModel.Set(models[0])
+						a.Onboarding.ServerManualModelMode.Set(false)
+					} else {
+						a.Onboarding.ServerManualModelMode.Set(true)
+					}
+				})
+			}(normURL, apiKey)
+		}
+		a.Onboarding.OnConnectChatGPT = func() {
+			a.Dispatcher.Post(WindowRoleOnboarding, func() {
+				if a.Onboarding == nil {
+					return
+				}
+				a.Onboarding.ChatGPTError.Set(false)
+				a.Onboarding.StatusMessage.Set("")
+			})
+			go func() {
+				a.ipcMu.Lock()
+				lc := a.launcherClient
+				a.ipcMu.Unlock()
+				if lc == nil {
+					a.Dispatcher.Post(WindowRoleOnboarding, func() {
+						if a.Onboarding != nil {
+							a.Onboarding.ChatGPTError.Set(true)
+							a.Onboarding.ChatGPTConnected.Set(false)
+						}
+					})
+					return
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+				defer cancel()
+				snap, err := lc.CLIBridgeDiscover(ctx, false)
+				if err != nil {
+					a.Dispatcher.Post(WindowRoleOnboarding, func() {
+						if a.Onboarding != nil {
+							a.Onboarding.ChatGPTError.Set(true)
+							a.Onboarding.ChatGPTConnected.Set(false)
+						}
+					})
+					return
+				}
+				foundCodex := false
+				for _, ag := range snap.Agents {
+					if strings.EqualFold(ag.ID, "codex") && ag.Installed {
+						foundCodex = true
+						break
+					}
+				}
+				if !foundCodex {
+					a.Dispatcher.Post(WindowRoleOnboarding, func() {
+						if a.Onboarding != nil {
+							a.Onboarding.ChatGPTError.Set(true)
+							a.Onboarding.ChatGPTConnected.Set(false)
+						}
+					})
+					return
+				}
+				a.selectCLIAgent("codex", false, "", refreshTray)
+				a.Dispatcher.Post(WindowRoleOnboarding, func() {
+					if a.Onboarding != nil {
+						a.Onboarding.ChatGPTConnected.Set(true)
+						a.Onboarding.ChatGPTError.Set(false)
+					}
+				})
+			}()
+		}
+		a.Onboarding.OnCheckLocalSpace = func() {
+			go func() {
+				a.ipcMu.Lock()
+				lc := a.launcherClient
+				a.ipcMu.Unlock()
+				if lc == nil {
+					a.Dispatcher.Post(WindowRoleOnboarding, func() {
+						if a.Onboarding != nil {
+							a.Onboarding.LocalSpaceInsufficient.Set(false)
+						}
+					})
+					return
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				defer cancel()
+				st, err := lc.LocalLLMStatus(ctx)
+				if err != nil {
+					return
+				}
+				low := strings.Contains(strings.ToLower(st.ErrorText), "space") || strings.Contains(strings.ToLower(st.ErrorText), "disk")
+				a.Dispatcher.Post(WindowRoleOnboarding, func() {
+					if a.Onboarding == nil {
+						return
+					}
+					a.Onboarding.LocalSpaceInsufficient.Set(low)
+					if st.DownloadPercent > 0 && a.Onboarding.LocalDownloadPct != nil {
+						a.Onboarding.LocalDownloadPct.Set(st.DownloadPercent)
+					}
+				})
+			}()
+		}
+		a.Onboarding.OnCancelLocalDownload = func() {
+			go func() {
+				a.ipcMu.Lock()
+				lc := a.launcherClient
+				a.ipcMu.Unlock()
+				if lc == nil {
+					return
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if _, err := lc.LocalLLMCancelDownload(ctx); err != nil && a.Logger != nil {
+					a.Logger.Warn("cancel local model download failed", "err", err)
+				}
+			}()
+		}
+		a.Onboarding.OnResumeLocalDownload = func() {
+			go func() {
+				a.ipcMu.Lock()
+				lc := a.launcherClient
+				a.ipcMu.Unlock()
+				if lc == nil {
+					return
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if _, err := lc.LocalLLMDownload(ctx, "qwen3-vl:2b", false); err != nil && a.Logger != nil {
+					a.Logger.Warn("resume local model download failed", "err", err)
+				}
+			}()
+		}
 		a.Onboarding.OnStart = func() {
 			a.applyOnboardingHelpMode(a.Onboarding.HelpMode.Peek())
 			step := a.Core.AdvanceOnboardingFromWelcome()
@@ -14246,9 +14956,8 @@ func (a *DesktopApp) Run() error {
 		a.Onboarding.OnRestartAfterTCC = func() { executeIssueAction(control.ActionRestartAfterTCC) }
 		a.Onboarding.OnSkipOffline = func() {
 			_, _ = a.Core.CheckAndAdvanceOnboardingPermissions(false, true)
-			step := a.Core.AdvanceOnboardingFromProvider(true)
 			a.Onboarding.StatusMessage.Set("")
-			a.Onboarding.Step.Set(step)
+			a.Onboarding.Step.Set(a.Core.OnboardingState().Step)
 		}
 		a.Onboarding.OnContinuePerms = func() {
 			ok, advisory := a.Core.CheckAndAdvanceOnboardingPermissions(a.guidedToScreen.Load(), false)
@@ -14365,8 +15074,13 @@ func (a *DesktopApp) Run() error {
 				runVisualSandboxWithCallback(tutor.SandboxFlyerAnnotateID, func(err error) {
 					if err != nil {
 						postCoachErr(err)
+						return
 					}
-					// CoachTaskCircleDone is marked strictly inside OnSandboxVerified when res.Passed == true (Shard B P2-3).
+					postCoachDone(func() {
+						if a.Onboarding.CoachTaskCircleDone != nil {
+							a.Onboarding.CoachTaskCircleDone.Set(true)
+						}
+					})
 				})
 			case "skill":
 				a.skillsMu.Lock()
@@ -14387,15 +15101,25 @@ func (a *DesktopApp) Run() error {
 				runVisualSandboxWithCallback(tutor.SandboxGuideFinderID, func(err error) {
 					if err != nil {
 						postCoachErr(err)
+						return
 					}
-					// CoachTaskSkillDone (sandbox fallback) is marked strictly inside OnSandboxVerified when res.Passed == true.
+					postCoachDone(func() {
+						if a.Onboarding.CoachTaskSkillDone != nil {
+							a.Onboarding.CoachTaskSkillDone.Set(true)
+						}
+					})
 				})
 			case "safety":
 				runVisualSandboxWithCallback(tutor.SandboxMockFormID, func(err error) {
 					if err != nil {
 						postCoachErr(err)
+						return
 					}
-					// CoachTaskSafetyDone is marked strictly inside OnSandboxVerified when res.Passed == true (Shard B P2-3).
+					postCoachDone(func() {
+						if a.Onboarding.CoachTaskSafetyDone != nil {
+							a.Onboarding.CoachTaskSafetyDone.Set(true)
+						}
+					})
 				})
 			}
 		}
@@ -14513,6 +15237,7 @@ func (a *DesktopApp) Run() error {
 			a.triggerTrayRefresh()
 			return nil
 		}
+		a.onRebindGlobalShortcutFn.Store(applyGlobalShortcutsOnMain)
 
 		rollbackGlobalShortcutsOnMain := func(prevPTT, prevStop string) {
 			if a.opts.SmokeExit {

@@ -59,6 +59,7 @@ type ParsedOpenskyCommand struct {
 	WorkflowSpecs    []WorkflowStepSpec
 	WorkflowVars     map[string]string
 	ApprovalDecision string // "allow" or "deny"
+	InputOrigin      string // "typing" or "voice"
 	RequiresTyping   bool
 	RejectedVoice    bool
 }
@@ -155,9 +156,18 @@ func ParseOpenskyCommandForOS(raw string, inputOrigin string, goos string, now t
 		return ParsedOpenskyCommand{}, false
 	}
 	origin := strings.ToLower(strings.TrimSpace(inputOrigin))
-	if origin == "" {
+	if origin != "voice" {
 		origin = "typing"
 	}
+	cmd, ok := parseOpenskyCommandInner(raw, origin, goos, now, lastScroll)
+	if !ok {
+		return ParsedOpenskyCommand{}, false
+	}
+	cmd.InputOrigin = origin
+	return cmd, true
+}
+
+func parseOpenskyCommandInner(raw string, origin string, goos string, now time.Time, lastScroll *ScrollMemory) (ParsedOpenskyCommand, bool) {
 	isVoice := origin == "voice"
 	isDarwin := strings.EqualFold(strings.TrimSpace(goos), "darwin")
 	primaryMod := "ctrl"
@@ -192,9 +202,12 @@ func ParseOpenskyCommandForOS(raw string, inputOrigin string, goos string, now t
 	}
 	lower := strings.ToLower(norm)
 
-	// 2. Voice approval words (ASK-5..ASK-7).
-	if dec, ok := parseApprovalUtterance(lower); ok {
-		return ParsedOpenskyCommand{Op: "voice_approval", ApprovalDecision: dec}, true
+	// 2. Voice approval words (ASK-5..ASK-7). Strictly voice-only: typing "allow"/"no"/"stop"
+	// into the text box must NEVER produce voice_approval (Codex P1-7 / Pi P1-14).
+	if isVoice {
+		if dec, ok := parseApprovalUtterance(lower); ok {
+			return ParsedOpenskyCommand{Op: "voice_approval", ApprovalDecision: dec}, true
+		}
 	}
 
 	// 3. Workflows (FLOW-1..FLOW-9).

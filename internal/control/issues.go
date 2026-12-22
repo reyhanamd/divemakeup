@@ -368,8 +368,8 @@ func NewIssue(code IssueCode) Issue {
 			Severity:   IssueSeverityWarning,
 			TitleZH:    "全局快捷键注册失败或已被占用",
 			TitleEN:    "Global Hotkey Unavailable or In Use",
-			SummaryZH:  "系统全局快捷键（切换录音 CmdOrCtrl+Shift+Space / 紧急停止 CmdOrCtrl+Alt+Shift+E）可能被其他应用占用；您仍可随时通过悬浮控制栏或托盘菜单操作。",
-			SummaryEN:  "A global shortcut (Toggle Voice CmdOrCtrl+Shift+Space / Emergency Stop CmdOrCtrl+Alt+Shift+E) may already be in use. LiveBar buttons and the tray menu remain fully available.",
+			SummaryZH:  "系统全局快捷键（切换录音 Ctrl+Space / 紧急停止 CmdOrCtrl+Alt+Shift+E）可能被其他应用占用；您仍可随时通过悬浮控制栏或托盘菜单操作。",
+			SummaryEN:  "A global shortcut (Toggle Voice Ctrl+Space / Emergency Stop CmdOrCtrl+Alt+Shift+E) may already be in use. LiveBar buttons and the tray menu remain fully available.",
 			Actions:    []IssueAction{makeAction(ActionDismiss, true)},
 			OccurredAt: now,
 		}

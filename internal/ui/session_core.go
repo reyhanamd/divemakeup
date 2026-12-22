@@ -570,7 +570,7 @@ func NewSessionCore(opts SessionCoreOptions) *SessionCore {
 			logger.Warn("onboarding store load failed, using default state", "err", err)
 		}
 	}
-	onb := control.NewOnboardingMachine(onbState, nowFn)
+	onb := control.NewOnboardingMachineForOS(onbState, hostOS, nowFn)
 
 	clk := opts.PlaybackClock
 	if clk == nil {
@@ -1568,11 +1568,51 @@ func (c *SessionCore) CheckAndAdvanceOnboardingPermissions(userGuidedToSettings,
 	return ok, iss
 }
 
-// AdvanceOnboardingFromWelcome transitions Welcome -> Permissions.
+// AdvanceOnboardingFromWelcome transitions Welcome -> Mic.
 func (c *SessionCore) AdvanceOnboardingFromWelcome() control.OnboardingStep {
 	c.opMu.Lock()
 	step := c.onboarding.AdvanceFromWelcome()
 	_ = c.persistOnboardingLocked(c.onboarding.State())
+	c.opMu.Unlock()
+	return step
+}
+
+// AdvanceOnboardingFromMic transitions Mic -> VoiceTry (or ProviderSetup when skipped).
+func (c *SessionCore) AdvanceOnboardingFromMic(skipped bool) control.OnboardingStep {
+	c.opMu.Lock()
+	step := c.onboarding.AdvanceFromMic(skipped)
+	_ = c.persistOnboardingLocked(c.onboarding.State())
+	c.opMu.Unlock()
+	return step
+}
+
+// AdvanceOnboardingFromVoiceTry transitions VoiceTry -> ProviderSetup.
+func (c *SessionCore) AdvanceOnboardingFromVoiceTry(heard bool) control.OnboardingStep {
+	c.opMu.Lock()
+	step := c.onboarding.AdvanceFromVoiceTry(heard)
+	_ = c.persistOnboardingLocked(c.onboarding.State())
+	c.opMu.Unlock()
+	return step
+}
+
+// AdvanceOnboardingFromShortcut transitions Shortcut -> Practice.
+func (c *SessionCore) AdvanceOnboardingFromShortcut() control.OnboardingStep {
+	c.opMu.Lock()
+	step := c.onboarding.AdvanceFromShortcut()
+	_ = c.persistOnboardingLocked(c.onboarding.State())
+	c.opMu.Unlock()
+	return step
+}
+
+// AdvanceOnboardingFromPractice transitions Practice -> Complete.
+func (c *SessionCore) AdvanceOnboardingFromPractice() control.OnboardingStep {
+	c.opMu.Lock()
+	st := c.onboarding.State()
+	step := st.Step
+	if st.Step == control.OnboardingStepPractice {
+		step = c.onboarding.AdvanceForOS(c.hostOS)
+		_ = c.persistOnboardingLocked(c.onboarding.State())
+	}
 	c.opMu.Unlock()
 	return step
 }

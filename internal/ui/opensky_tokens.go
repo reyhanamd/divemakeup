@@ -10,8 +10,9 @@ import (
 )
 
 // osRGBA constructs a straight-alpha sRGB Color from exact 8-bit hex channels (#RRGGBBAA).
+// Uses s.RGBA so MyGo's unexported style.Color.set flag is true for backgrounds, borders, and text.
 func osRGBA(r, g, b, a uint8) s.Color {
-	return s.Color{R: r, G: g, B: b, A: a}
+	return s.RGBA(r, g, b, float32(a)/255.0)
 }
 
 // Opensky v0.9.9 exact 27-token Night-Blue palette (design/tokens.json).

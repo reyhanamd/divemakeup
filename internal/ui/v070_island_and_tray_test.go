@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo"
 	mygoui "github.com/egoist/mygo/ui"
 
-	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/control"
 )
 
@@ -492,7 +491,8 @@ func TestQuickSettingsEightRowsAndAllSevenSubpages(t *testing.T) {
 		t.Fatalf("expected all-on permission label; texts=%v", tt.Texts())
 	}
 
-	// Subpage: Your AI
+	// Subpage: Your AI (ChatGPT Speed toggle is shown when active provider is ChatGPT/Codex).
+	qs.ActiveProviderID.Set("chatgpt")
 	if err := tt.Click("你的 AI"); err != nil {
 		t.Fatalf("open Your AI: %v", err)
 	}
@@ -746,7 +746,7 @@ func TestUnifiedDefaultShortcutAndLiveBarOrbStates(t *testing.T) {
 	if lin := formatShortcutDisplayLabelForOS(DefaultTogglePTTHotkey, "linux"); lin != "Ctrl+Space" {
 		t.Fatalf("linux shortcut label=%q, want %q", lin, "Ctrl+Space")
 	}
-	if legacyMac := formatShortcutDisplayLabelForOS(config.DefaultTogglePTTHotkey, "darwin"); legacyMac != "⌘ ⇧ Space" {
+	if legacyMac := formatShortcutDisplayLabelForOS("CmdOrCtrl+Shift+Space", "darwin"); legacyMac != "⌘ ⇧ Space" {
 		t.Fatalf("legacy mac shortcut label=%q, want %q", legacyMac, "⌘ ⇧ Space")
 	}
 

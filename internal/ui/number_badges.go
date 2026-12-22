@@ -134,8 +134,15 @@ func (s *NumberBadgeStore) Lookup(index int, now time.Time) (NumberedTarget, int
 // LookupWithMeta resolves a 1-based badge index along with the bound foreground window identity.
 // Expired stores clear themselves and return (zero, 0, "", 0, false).
 func (s *NumberBadgeStore) LookupWithMeta(index int, now time.Time) (NumberedTarget, int, string, int, bool) {
+	target, total, winID, pid, _, found := s.LookupWithMetaAndGen(index, now)
+	return target, total, winID, pid, found
+}
+
+// LookupWithMetaAndGen resolves a 1-based badge index along with window identity and monotonic generation
+// so single-use consumption (NUM-3) only clears the matching badge set after success.
+func (s *NumberBadgeStore) LookupWithMetaAndGen(index int, now time.Time) (NumberedTarget, int, string, int, uint64, bool) {
 	if s == nil {
-		return NumberedTarget{}, 0, "", 0, false
+		return NumberedTarget{}, 0, "", 0, 0, false
 	}
 	if now.IsZero() {
 		now = time.Now()
@@ -150,15 +157,37 @@ func (s *NumberBadgeStore) LookupWithMeta(index int, now time.Time) (NumberedTar
 		s.pid = 0
 		s.expiresAt = time.Time{}
 		s.targets = nil
-		return NumberedTarget{}, 0, "", 0, false
+		return NumberedTarget{}, 0, "", 0, 0, false
 	}
 	total := len(s.targets)
 	winID := s.windowID
 	pid := s.pid
+	gen := s.gen
 	if index < 1 || index > total {
-		return NumberedTarget{}, total, winID, pid, false
+		return NumberedTarget{}, total, winID, pid, gen, false
 	}
-	return s.targets[index-1], total, winID, pid, true
+	return s.targets[index-1], total, winID, pid, gen, true
+}
+
+// ConsumeIfGen enforces single-use badge consumption (NUM-3): clears the active badge set
+// ONLY if gen matches the current generation and index is within bounds.
+func (s *NumberBadgeStore) ConsumeIfGen(gen uint64, index int) bool {
+	if s == nil || gen == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.active || s.gen != gen || index < 1 || index > len(s.targets) {
+		return false
+	}
+	s.gen++
+	s.active = false
+	s.displayID = ""
+	s.windowID = ""
+	s.pid = 0
+	s.expiresAt = time.Time{}
+	s.targets = nil
+	return true
 }
 
 func isInteractiveAXRole(role string) bool {
@@ -209,8 +238,34 @@ func sanitizeFastClickLabel(raw string) string {
 // BuildNumberedTargets filters read-only AX UIElements into up to maxCount deduplicated clickable
 // NumberedTargets and matching overlay-local NumberedBadges.
 func BuildNumberedTargets(elements []observe.UIElement, winBounds domain.Rect, dispOrigin, overlayInset domain.Point, dispSize domain.Size, maxCount int) ([]NumberedTarget, []NumberedBadge) {
+	return BuildNumberedTargetsExcluding(elements, winBounds, dispOrigin, overlayInset, dispSize, nil, maxCount)
+}
+
+// BuildNumberedTargetsExcluding filters read-only AX UIElements while skipping any badge whose
+// rendered square intersects any excluded screen rectangle (e.g. LiveBar / QuickInput + 6px margin).
+func BuildNumberedTargetsExcluding(elements []observe.UIElement, winBounds domain.Rect, dispOrigin, overlayInset domain.Point, dispSize domain.Size, excludeScreenRects []domain.Rect, maxCount int) ([]NumberedTarget, []NumberedBadge) {
 	if maxCount <= 0 || maxCount > MaxNumberBadges {
 		maxCount = MaxNumberBadges
+	}
+	const excludeMarginPx = 6.0
+	rectsOverlap := func(ax, ay, aw, ah, bx, by, bw, bh float64) bool {
+		return ax < bx+bw && ax+aw > bx && ay < by+bh && ay+ah > by
+	}
+	intersectsExcluded := func(bx, by float64) bool {
+		badgeSize := float64(osNumberBadgeSize)
+		for _, er := range excludeScreenRects {
+			if !er.Valid() {
+				continue
+			}
+			ex := er.X - dispOrigin.X - overlayInset.X - excludeMarginPx
+			ey := er.Y - dispOrigin.Y - overlayInset.Y - excludeMarginPx
+			ew := er.Width + excludeMarginPx*2
+			eh := er.Height + excludeMarginPx*2
+			if rectsOverlap(bx, by, badgeSize, badgeSize, ex, ey, ew, eh) {
+				return true
+			}
+		}
+		return false
 	}
 	collect := func(requireRole bool) ([]NumberedTarget, []NumberedBadge) {
 		targets := make([]NumberedTarget, 0, min(maxCount, len(elements)))
@@ -261,6 +316,10 @@ func BuildNumberedTargets(elements []observe.UIElement, winBounds domain.Rect, d
 			if el.Bounds.Width >= 28 && el.Bounds.Height >= 20 {
 				bx = max(14.0, el.Bounds.X-dispOrigin.X-overlayInset.X+2)
 				by = max(14.0, el.Bounds.Y-dispOrigin.Y-overlayInset.Y+2)
+			}
+			// Never place a badge behind or overlapping The Bar / active Sheet.
+			if intersectsExcluded(bx, by) {
+				continue
 			}
 			// NUM-5: skip badges whose >=27px square bounds would overlap a previously placed badge.
 			overlaps := false

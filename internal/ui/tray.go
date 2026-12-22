@@ -287,7 +287,7 @@ func BuildTrayMenuWithState(st TrayState, cb TrayCallbacks) *mygo.Menu {
 
 	items := make([]*mygo.MenuItem, 0, 12)
 
-	// 1. Dynamic top hoisting (fix-it first when mic/permission off; Stop first when active).
+	// 1. Dynamic top hoisting (fix-it first when mic/permission off; Stop ALWAYS also hoisted when active, STOP-1).
 	if hasMicIssue {
 		items = append(items, &mygo.MenuItem{
 			ID:    "turn_on_mic",
@@ -300,7 +300,8 @@ func BuildTrayMenuWithState(st TrayState, cb TrayCallbacks) *mygo.Menu {
 			Label: v070For(st.Lang).TrayFixPerms,
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) { fixPerms() },
 		})
-	} else if isWorking {
+	}
+	if isWorking {
 		items = append(items, &mygo.MenuItem{
 			ID:    "busy_stop",
 			Label: oc.TrayStop,

@@ -185,13 +185,17 @@ func TestOpenskyQuickInput_Typing320_BAR2NoEcho_TypeToTakeover_Reply352_AndRecov
 	}
 	qi.Busy.Set(false)
 
-	// Zero-LLM Opensky built-in command routing: scroll down updates ScrollMem; invalid number NEVER leaks to AI.
+	// Zero-LLM Opensky built-in command routing: scroll down dispatches locally WITHOUT recording
+	// ScrollMem prematurely before async dispatch succeeds (CMD-5); invalid number NEVER leaks to AI.
 	qi.Draft.Set("scroll down")
 	tt.Frame()
 	tt.Key(0, mygoui.KeyEnter)
 	tt.Frame()
-	if len(dispatched) != 1 || dispatched[0].Op != "scroll" || len(submitted) != 0 || qi.ScrollMem == nil {
-		t.Fatalf("expected zero-LLM scroll dispatch + ScrollMem update: dispatched=%+v submitted=%v scrollMem=%+v", dispatched, submitted, qi.ScrollMem)
+	if len(dispatched) != 1 || dispatched[0].Op != "scroll" || dispatched[0].InputOrigin != "typing" || len(submitted) != 0 {
+		t.Fatalf("expected zero-LLM scroll dispatch with typing origin: dispatched=%+v submitted=%v", dispatched, submitted)
+	}
+	if qi.ScrollMem != nil {
+		t.Fatalf("CMD-5 violated: ScrollMem must not be recorded before dispatch succeeds, got %+v", qi.ScrollMem)
 	}
 	qi.Draft.Set("click 99")
 	tt.Frame()

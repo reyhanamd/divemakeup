@@ -344,22 +344,10 @@ func renderEmbeddedPracticeStep(state *OnboardingUIState, lang Language, goos st
 				ids := [3]string{"circle", "skill", "safety"}
 				if state.OnRunCoachTask != nil {
 					state.OnRunCoachTask(ids[idx])
-				} else if state.OnRunSandbox != nil {
-					state.OnRunSandbox(ids[idx])
+					return
 				}
-				switch idx {
-				case 0:
-					if state.CoachTaskCircleDone != nil {
-						state.CoachTaskCircleDone.Set(true)
-					}
-				case 1:
-					if state.CoachTaskSkillDone != nil {
-						state.CoachTaskSkillDone.Set(true)
-					}
-				case 2:
-					if state.CoachTaskSafetyDone != nil {
-						state.CoachTaskSafetyDone.Set(true)
-					}
+				if state.OnRunSandbox != nil {
+					state.OnRunSandbox(ids[idx])
 				}
 			},
 		)

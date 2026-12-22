@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	// DefaultTogglePTTHotkey is the default global voice input accelerator.
-	DefaultTogglePTTHotkey = "CmdOrCtrl+Shift+Space"
+	// DefaultTogglePTTHotkey is the default global voice input accelerator (Opensky parity).
+	DefaultTogglePTTHotkey = "Ctrl+Space"
 	// DefaultEmergencyStopHotkey is the default global emergency stop accelerator.
 	DefaultEmergencyStopHotkey = "CmdOrCtrl+Alt+Shift+E"
 	// MaxGentleMouseDeadZonePx caps opt-in mouse jitter filtering to a tiny safe dead-zone (Codex P0-1).

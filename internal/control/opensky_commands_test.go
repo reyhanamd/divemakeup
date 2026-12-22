@@ -165,8 +165,19 @@ func TestParseOpenskyCommands(t *testing.T) {
 	}
 	for _, denyWord := range []string{"no", "cancel", "stop", "don't send", "don't pay", "keep it", "取消"} {
 		cmd, ok = ParseOpenskyCommandForOS(denyWord, "voice", "darwin", now, nil)
-		if !ok || cmd.Op != "voice_approval" || cmd.ApprovalDecision != "deny" {
+		if !ok || cmd.Op != "voice_approval" || cmd.ApprovalDecision != "deny" || cmd.InputOrigin != "voice" {
 			t.Fatalf("deny word %q mismatch: ok=%v cmd=%+v", denyWord, ok, cmd)
 		}
+		if typedCmd, typedOK := ParseOpenskyCommandForOS(denyWord, "typing", "darwin", now, nil); typedOK && typedCmd.Op == "voice_approval" {
+			t.Fatalf("typing %q must NEVER produce voice_approval: %+v", denyWord, typedCmd)
+		}
+	}
+	for _, allowWord := range []string{"allow", "Allow", "允许"} {
+		if typedCmd, typedOK := ParseOpenskyCommandForOS(allowWord, "typing", "darwin", now, nil); typedOK && typedCmd.Op == "voice_approval" {
+			t.Fatalf("typing %q must NEVER produce voice_approval: %+v", allowWord, typedCmd)
+		}
+	}
+	if cmd, ok = ParseOpenskyCommandForOS("scroll down", "typing", "darwin", now, nil); !ok || cmd.InputOrigin != "typing" {
+		t.Fatalf("expected InputOrigin=typing, got %+v ok=%v", cmd, ok)
 	}
 }

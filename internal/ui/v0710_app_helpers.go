@@ -240,6 +240,11 @@ func (a *DesktopApp) toggleWindowLockWithFeedback(enabled bool) bool {
 			return
 		}
 		a.applyWindowLockState(st.WindowLockEnabled, st.LockedAppLabel)
+		if a.Core != nil {
+			_ = a.Core.SaveUIPatch(func(u *config.UIConfig) {
+				u.OneWindowOnly = st.WindowLockEnabled
+			})
+		}
 		if st.WindowLockEnabled {
 			a.postWindowLockHint(v0710Label(curLang, "win_lock_hint_on"))
 		} else {

@@ -197,6 +197,7 @@ type QuickSettingsState struct {
 
 	lastAppliedInstructions string
 	customInstrPending      bool
+	copiedPhrase            *ui.Signal[string]
 }
 
 // NewQuickSettingsState initializes QuickSettingsState with its own language signal.
@@ -261,6 +262,7 @@ func NewQuickSettingsStateWithLang(langSig *ui.Signal[Language]) *QuickSettingsS
 		ActionMotionMode:        ui.NewSignal(config.ActionMotionFollowSystem),
 		CustomInstructions:      ui.NewSignal(""),
 		InstructionsDraft:       ui.NewSignal(""),
+		copiedPhrase:            ui.NewSignal(""),
 		DisplayCount:            ui.NewSignal(1),
 		DisplayOptions:          ui.NewSignalFunc[[]string](nil, slices.Equal),
 		PinnedDisplayLabel:      ui.NewSignal(""),
@@ -561,7 +563,7 @@ func renderQSRoot(state *QuickSettingsState, rad osRadiusSet) {
 		// 2. Voice
 		voiceSub := oc.VoiceTextOnly
 		if state.VoiceEnabled != nil && state.VoiceEnabled.Get() {
-			voiceSub = fmt.Sprintf(oc.VoiceLocalFmt, compTerm)
+			voiceSub = formatOSVoiceLocalSummary(lang, oc, compTerm)
 		}
 		renderOSRow(oc.RowVoice, voiceSub, osText2, "", rad, func() { state.goPage(QSVoice) })
 		renderOSDivider()
@@ -769,36 +771,47 @@ func renderQSYourAI(state *QuickSettingsState, rad osRadiusSet) {
 				})
 			}
 
-			// ChatGPT Speed (Normal / Fast) segmented row
-			renderOSDivider()
-			fastOn := state.ChatGPTFastMode != nil && state.ChatGPTFastMode.Get()
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
-					ui.Text(oc.Speed).Style(s.FontSize(osFontLabel), s.FontWeight(s.Semibold), s.TextColor(osText))
-					ui.Text(oc.SpeedFastHint).Style(s.FontSize(osFontCaption), s.TextColor(osText2))
-				})
-				ui.Row().Style(s.Height(28), s.Padding(2), s.Gap(2), s.Radius(rad.Control), s.Background(osWell)).Children(func() {
-					spd := func(fast bool, lbl string) {
-						sel := fastOn == fast
-						bg := s.Transparent
-						if sel {
-							bg = osFillHover
+			// ChatGPT Speed (Normal / Fast) segmented row — shown ONLY when active provider is ChatGPT/Codex.
+			activeID := ""
+			if state.ActiveProviderID != nil {
+				activeID = strings.ToLower(strings.TrimSpace(state.ActiveProviderID.Get()))
+			}
+			activeName := ""
+			if state.ActiveProviderName != nil {
+				activeName = strings.ToLower(strings.TrimSpace(state.ActiveProviderName.Get()))
+			}
+			isChatGPT := activeID == "chatgpt" || activeID == "codex" || activeName == "chatgpt"
+			if isChatGPT {
+				renderOSDivider()
+				fastOn := state.ChatGPTFastMode != nil && state.ChatGPTFastMode.Get()
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
+						ui.Text(oc.Speed).Style(s.FontSize(osFontLabel), s.FontWeight(s.Semibold), s.TextColor(osText))
+						ui.Text(oc.SpeedFastHint).Style(s.FontSize(osFontCaption), s.TextColor(osText2))
+					})
+					ui.Row().Style(s.Height(28), s.Padding(2), s.Gap(2), s.Radius(rad.Control), s.Background(osWell)).Children(func() {
+						spd := func(fast bool, lbl string) {
+							sel := fastOn == fast
+							bg := s.Transparent
+							if sel {
+								bg = osFillHover
+							}
+							ui.Box().Style(s.Padding(s.Pad(0, 10)), s.Height(24), s.Radius(rad.Small), s.Align(s.Center), s.Justify(s.Center), s.Background(bg), s.Cursor(s.CursorPointer)).Label(lbl).OnClick(func() {
+								if state.ChatGPTFastMode != nil {
+									state.ChatGPTFastMode.Set(fast)
+								}
+								if state.OnChatGPTFastChange != nil {
+									state.OnChatGPTFastChange(fast)
+								}
+							}).Children(func() {
+								ui.Text(lbl).Style(s.FontSize(osFontCaption), s.FontWeight(s.Medium), s.TextColor(osText))
+							})
 						}
-						ui.Box().Style(s.Padding(s.Pad(0, 10)), s.Height(24), s.Radius(rad.Small), s.Align(s.Center), s.Justify(s.Center), s.Background(bg), s.Cursor(s.CursorPointer)).Label(lbl).OnClick(func() {
-							if state.ChatGPTFastMode != nil {
-								state.ChatGPTFastMode.Set(fast)
-							}
-							if state.OnChatGPTFastChange != nil {
-								state.OnChatGPTFastChange(fast)
-							}
-						}).Children(func() {
-							ui.Text(lbl).Style(s.FontSize(osFontCaption), s.FontWeight(s.Medium), s.TextColor(osText))
-						})
-					}
-					spd(false, oc.SpeedNormal)
-					spd(true, oc.SpeedFast)
+						spd(false, oc.SpeedNormal)
+						spd(true, oc.SpeedFast)
+					})
 				})
-			})
+			}
 
 			// Live conversation switch (ONLY on supported providers: Google / OpenAI / OpenRouter).
 			if state.LiveConversationCapable != nil && state.LiveConversationCapable.Get() {
@@ -896,8 +909,10 @@ func renderQSSwitchAI(state *QuickSettingsState, rad osRadiusSet) {
 				if rawKey != "" {
 					switch {
 					case det.Recognized:
-						ui.Text(fmt.Sprintf(oc.KeyRecognizedFmt, det.DisplayName)).Style(s.FontSize(osFontCaption), s.TextColor(osOK))
-						ui.Text(det.PrivacyNotice).Style(s.FontSize(osFontCaption), s.TextColor(osText2))
+						ui.Text(fmt.Sprintf(oc.KeyRecognizedFmt, keyProviderLabel(det.Provider, lang))).Style(s.FontSize(osFontCaption), s.TextColor(osOK))
+						if notice := localizedProviderPrivacyNotice(lang, det.Provider, false); notice != "" {
+							ui.Text(notice).Style(s.FontSize(osFontCaption), s.TextColor(osText2))
+						}
 						ui.Row().Style(
 							s.Width(s.Fill),
 							s.Height(36),
@@ -918,7 +933,7 @@ func renderQSSwitchAI(state *QuickSettingsState, rad osRadiusSet) {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
 							for _, cand := range det.AmbiguousCandidates {
 								pID := cand
-								lbl := string(pID)
+								lbl := keyProviderLabel(pID, lang)
 								ui.Box().Style(
 									s.Padding(s.Pad(5, 10)),
 									s.Radius(rad.Pill),
@@ -1446,9 +1461,12 @@ func renderQSShortcut(state *QuickSettingsState, rad osRadiusSet) {
 				})
 			}
 		})
-		if state.ShortcutConflictText != nil {
-			if conflict := strings.TrimSpace(state.ShortcutConflictText.Get()); conflict != "" {
+		if conflict := ""; state.ShortcutConflictText != nil {
+			conflict = strings.TrimSpace(state.ShortcutConflictText.Get())
+			if conflict != "" {
 				ui.Text(conflict).Style(s.FontSize(osFontCaption), s.TextColor(osWarn))
+			} else {
+				ui.Text(oc.ShortcutHint).Style(s.FontSize(osFontCaption), s.TextColor(osText2))
 			}
 		} else {
 			ui.Text(oc.ShortcutHint).Style(s.FontSize(osFontCaption), s.TextColor(osText2))
@@ -1819,7 +1837,11 @@ func renderQSCommands(state *QuickSettingsState, rad osRadiusSet) {
 	oc := osCopyFor(lang)
 	renderQSSubHeader(state, oc.MoreWhatYouCanSay, QSMore, rad)
 
-	copiedPhrase := ui.NewSignal("")
+	copiedPhrase := state.copiedPhrase
+	if copiedPhrase == nil {
+		copiedPhrase = ui.NewSignal("")
+		state.copiedPhrase = copiedPhrase
+	}
 	ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(380)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(6, 16, 14, 16)), s.Gap(6)).Children(func() {
 			for _, item := range LocalCommandCheatSheet(lang) {
@@ -1943,6 +1965,10 @@ func renderQSUpdates(state *QuickSettingsState, rad osRadiusSet) {
 			})
 		})
 		ui.Text(oc.MoreUpdatesGitHubNote).Style(s.FontSize(osFontCaption), s.TextColor(osText2))
+		checkLbl := oc.CheckNow
+		if state.UpdateChecking != nil && state.UpdateChecking.Get() {
+			checkLbl = oc.Checking
+		}
 		ui.Row().Style(
 			s.Width(s.Fill),
 			s.Height(36),
@@ -1951,7 +1977,10 @@ func renderQSUpdates(state *QuickSettingsState, rad osRadiusSet) {
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.Cursor(s.CursorPointer),
-		).Label(oc.CheckNow).OnClick(func() {
+		).Label(checkLbl).OnClick(func() {
+			if state.UpdateChecking != nil && state.UpdateChecking.Peek() {
+				return
+			}
 			if state.GitHubUpdateDisclosed != nil {
 				state.GitHubUpdateDisclosed.Set(true)
 			}
@@ -1959,7 +1988,7 @@ func renderQSUpdates(state *QuickSettingsState, rad osRadiusSet) {
 				state.OnCheckUpdates()
 			}
 		}).Children(func() {
-			ui.Text(oc.CheckNow).Style(s.FontSize(osFontLabel), s.FontWeight(s.Semibold), s.TextColor(osOnLight))
+			ui.Text(checkLbl).Style(s.FontSize(osFontLabel), s.FontWeight(s.Semibold), s.TextColor(osOnLight))
 		})
 	})
 }

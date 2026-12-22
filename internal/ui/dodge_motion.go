@@ -841,6 +841,18 @@ func (c *TwoStageEscController) HandleEsc(busy bool, drawerOpen bool) EscAction 
 	return EscActionHideBar
 }
 
+// Arm opens the 1-second secondary-Esc hide window (e.g. after cancelling active listening).
+func (c *TwoStageEscController) Arm() {
+	c.mu.Lock()
+	now := time.Now()
+	if c.nowFn != nil {
+		now = c.nowFn()
+	}
+	c.armed = true
+	c.armedAt = now
+	c.mu.Unlock()
+}
+
 // Reset clears any armed secondary hide window.
 func (c *TwoStageEscController) Reset() {
 	c.mu.Lock()

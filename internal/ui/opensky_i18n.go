@@ -1,6 +1,11 @@
 package ui
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/web-casa/divemakeup/internal/config"
+)
 
 // openskySetupCopy holds clean-room Opensky 0.9.9 Setup & Practice Coach copy.
 // Follows DESIGN.md copy rules: sentence case, curly quotes, plain verbs, zero jargon,
@@ -180,13 +185,17 @@ type openskySetupCopy struct {
 	PracticeShotLabel string
 
 	// Step 8: Ready
-	ReadyTitle       string
-	ReadySubFmt      string
-	ReadyChipVoice   string
-	ReadyChipScreen  string
-	ReadyChipTurnOn  string
-	ReadyOpenAtLogin string
-	ReadyStartBtn    string
+	ReadyTitle         string
+	ReadySubFmt        string
+	ReadyChipVoice     string
+	ReadyChipScreen    string
+	ReadyChipTurnOn    string
+	ReadyChipVoiceOff  string
+	ReadyChipAIOff     string
+	ReadyChipScreenOff string
+	ServerChipLabel    string
+	ReadyOpenAtLogin   string
+	ReadyStartBtn      string
 
 	// Localized platform brand labels
 	BrandBailian string
@@ -312,7 +321,12 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			KeyUnknownPrompt:  "暂未识别这个密钥前缀，请先核对下面支持的服务商。",
 			KeySuggestedBadge: "推荐",
 			KeyModelLiveSub:   "支持实时对话，你的语音会发送给该服务商。",
-			KeyModelLocalSub:  fmt.Sprintf("语音留在%s本地转写。", comp),
+			KeyModelLocalSub: fmt.Sprintf("语音留在%s本地转写。", func() string {
+				if strings.HasSuffix(comp, "Mac") {
+					return comp + " "
+				}
+				return comp
+			}()),
 
 			ServerTitle:        "连接你自己的服务器",
 			ServerSub:          "兼容 OpenAI API 的服务都可以，比如 Ollama、LM Studio 或 vLLM。",
@@ -363,13 +377,17 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			PracticeTryBtn:    "试一下",
 			PracticeShotLabel: "截图",
 
-			ReadyTitle:       "Dive Makeup 已准备就绪",
-			ReadySubFmt:      fmt.Sprintf("需要时按 %%s 即可打开。它也在你的%s中。", trayDock),
-			ReadyChipVoice:   fmt.Sprintf("%s本地语音", comp),
-			ReadyChipScreen:  "屏幕权限",
-			ReadyChipTurnOn:  "开启",
-			ReadyOpenAtLogin: "登录时自动打开",
-			ReadyStartBtn:    "开始使用 Dive Makeup",
+			ReadyTitle:         "Dive Makeup 已准备就绪",
+			ReadySubFmt:        fmt.Sprintf("需要时按 %%s 即可打开。它也在你的%s中。", trayDock),
+			ReadyChipVoice:     fmt.Sprintf("%s本地语音", comp),
+			ReadyChipScreen:    "屏幕权限",
+			ReadyChipTurnOn:    "开启",
+			ReadyChipVoiceOff:  "语音：开启",
+			ReadyChipAIOff:     "AI：开启",
+			ReadyChipScreenOff: "屏幕：开启",
+			ServerChipLabel:    "本地服务器",
+			ReadyOpenAtLogin:   "登录时自动打开",
+			ReadyStartBtn:      "开始使用 Dive Makeup",
 
 			BrandBailian: "百炼 Qwen",
 			BrandDoubao:  "豆包",
@@ -542,13 +560,17 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			PracticeTryBtn:    "試一下",
 			PracticeShotLabel: "截圖",
 
-			ReadyTitle:       "Dive Makeup 已準備就緒",
-			ReadySubFmt:      fmt.Sprintf("需要時按下 %%s 即可開啟，也可以從%s找到。", trayDock),
-			ReadyChipVoice:   fmt.Sprintf("%s本機語音", comp),
-			ReadyChipScreen:  "螢幕權限",
-			ReadyChipTurnOn:  "開啟",
-			ReadyOpenAtLogin: "登入時自動開啟",
-			ReadyStartBtn:    "開始使用 Dive Makeup",
+			ReadyTitle:         "Dive Makeup 已準備就緒",
+			ReadySubFmt:        fmt.Sprintf("需要時按下 %%s 即可開啟，也可以從%s找到。", trayDock),
+			ReadyChipVoice:     fmt.Sprintf("%s本機語音", comp),
+			ReadyChipScreen:    "螢幕權限",
+			ReadyChipTurnOn:    "開啟",
+			ReadyChipVoiceOff:  "語音：開啟",
+			ReadyChipAIOff:     "AI：開啟",
+			ReadyChipScreenOff: "螢幕：開啟",
+			ServerChipLabel:    "本機伺服器",
+			ReadyOpenAtLogin:   "登入時自動開啟",
+			ReadyStartBtn:      "開始使用 Dive Makeup",
 
 			BrandBailian: "百煉 Qwen",
 			BrandDoubao:  "豆包",
@@ -721,13 +743,17 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			PracticeTryBtn:    "해 보기",
 			PracticeShotLabel: "스크린샷",
 
-			ReadyTitle:       "Dive Makeup 준비 완료",
-			ReadySubFmt:      fmt.Sprintf("필요할 때 %%s를 누르세요. %s에도 있습니다.", trayDock),
-			ReadyChipVoice:   fmt.Sprintf("%s 음성", comp),
-			ReadyChipScreen:  "화면 접근",
-			ReadyChipTurnOn:  "켜기",
-			ReadyOpenAtLogin: "로그인 시 열기",
-			ReadyStartBtn:    "Dive Makeup 시작하기",
+			ReadyTitle:         "Dive Makeup 준비 완료",
+			ReadySubFmt:        fmt.Sprintf("필요할 때 %%s를 누르세요. %s에도 있습니다.", trayDock),
+			ReadyChipVoice:     fmt.Sprintf("%s 음성", comp),
+			ReadyChipScreen:    "화면 접근",
+			ReadyChipTurnOn:    "켜기",
+			ReadyChipVoiceOff:  "음성: 켜기",
+			ReadyChipAIOff:     "AI: 켜기",
+			ReadyChipScreenOff: "화면: 켜기",
+			ServerChipLabel:    "로컬 서버",
+			ReadyOpenAtLogin:   "로그인 시 열기",
+			ReadyStartBtn:      "Dive Makeup 시작하기",
 
 			BrandBailian: "Bailian",
 			BrandDoubao:  "Doubao",
@@ -835,7 +861,9 @@ func openskyCopyFor(lang Language, goos string) openskySetupCopy {
 			ReadyTitle:     "Dive Makeup の準備ができました",
 			ReadySubFmt:    fmt.Sprintf("必要なときに %%s を押してください。%sにもあります。", trayDock),
 			ReadyChipVoice: fmt.Sprintf("%s上の音声", comp), ReadyChipScreen: "画面アクセス",
-			ReadyChipTurnOn: "オンにする", ReadyOpenAtLogin: "ログイン時に開く",
+			ReadyChipTurnOn: "オンにする", ReadyChipVoiceOff: "音声: オンにする",
+			ReadyChipAIOff: "AI: オンにする", ReadyChipScreenOff: "画面: オンにする",
+			ServerChipLabel: "ローカルサーバー", ReadyOpenAtLogin: "ログイン時に開く",
 			ReadyStartBtn: "Dive Makeup を使う",
 
 			BrandBailian: "Bailian",
@@ -1010,13 +1038,17 @@ func openskyCopyLatin(t openskyPlatformTerms, code string) openskySetupCopy {
 		PracticeTryBtn:    "Try it",
 		PracticeShotLabel: "Screenshot",
 
-		ReadyTitle:       "Dive Makeup is ready",
-		ReadySubFmt:      fmt.Sprintf("Press %%s whenever you need it. It’s also in your %s.", t.TrayAndDock),
-		ReadyChipVoice:   fmt.Sprintf("Voice on %s", t.Computer),
-		ReadyChipScreen:  "Screen access",
-		ReadyChipTurnOn:  "Turn on",
-		ReadyOpenAtLogin: "Open at login",
-		ReadyStartBtn:    "Start using Dive Makeup",
+		ReadyTitle:         "Dive Makeup is ready",
+		ReadySubFmt:        fmt.Sprintf("Press %%s whenever you need it. It’s also in your %s.", t.TrayAndDock),
+		ReadyChipVoice:     fmt.Sprintf("Voice on %s", t.Computer),
+		ReadyChipScreen:    "Screen access",
+		ReadyChipTurnOn:    "Turn on",
+		ReadyChipVoiceOff:  "Voice: Turn on",
+		ReadyChipAIOff:     "AI: Turn on",
+		ReadyChipScreenOff: "Screen: Turn on",
+		ServerChipLabel:    "Local server",
+		ReadyOpenAtLogin:   "Open at login",
+		ReadyStartBtn:      "Start using Dive Makeup",
 
 		BrandBailian: "Bailian",
 		BrandDoubao:  "Doubao",
@@ -1190,13 +1222,17 @@ func openskyCopyLatin(t openskyPlatformTerms, code string) openskySetupCopy {
 			PracticeTryBtn:    "Ausprobieren",
 			PracticeShotLabel: "Bild",
 
-			ReadyTitle:       "Dive Makeup ist bereit",
-			ReadySubFmt:      fmt.Sprintf("Drücke %%s, wann immer du es brauchst. Es liegt auch in %s.", trayDock),
-			ReadyChipVoice:   fmt.Sprintf("Sprache auf %s", comp),
-			ReadyChipScreen:  "Bildschirmzugriff",
-			ReadyChipTurnOn:  "Einschalten",
-			ReadyOpenAtLogin: "Bei Anmeldung öffnen",
-			ReadyStartBtn:    "Dive Makeup starten",
+			ReadyTitle:         "Dive Makeup ist bereit",
+			ReadySubFmt:        fmt.Sprintf("Drücke %%s, wann immer du es brauchst. Es liegt auch in %s.", trayDock),
+			ReadyChipVoice:     fmt.Sprintf("Sprache auf %s", comp),
+			ReadyChipScreen:    "Bildschirmzugriff",
+			ReadyChipTurnOn:    "Einschalten",
+			ReadyChipVoiceOff:  "Sprache: Einschalten",
+			ReadyChipAIOff:     "KI: Einschalten",
+			ReadyChipScreenOff: "Bildschirm: Einschalten",
+			ServerChipLabel:    "Lokaler Server",
+			ReadyOpenAtLogin:   "Bei Anmeldung öffnen",
+			ReadyStartBtn:      "Dive Makeup starten",
 
 			BrandBailian: "Bailian",
 			BrandDoubao:  "Doubao",
@@ -1368,13 +1404,17 @@ func openskyCopyLatin(t openskyPlatformTerms, code string) openskySetupCopy {
 			PracticeTryBtn:    "Probar",
 			PracticeShotLabel: "Captura",
 
-			ReadyTitle:       "Dive Makeup está listo",
-			ReadySubFmt:      fmt.Sprintf("Pulsa %%s cuando lo necesites. También está en %s.", trayDock),
-			ReadyChipVoice:   fmt.Sprintf("Voz en %s", comp),
-			ReadyChipScreen:  "Acceso a pantalla",
-			ReadyChipTurnOn:  "Activar",
-			ReadyOpenAtLogin: "Abrir al iniciar sesión",
-			ReadyStartBtn:    "Empezar a usar Dive Makeup",
+			ReadyTitle:         "Dive Makeup está listo",
+			ReadySubFmt:        fmt.Sprintf("Pulsa %%s cuando lo necesites. También está en %s.", trayDock),
+			ReadyChipVoice:     fmt.Sprintf("Voz en %s", comp),
+			ReadyChipScreen:    "Acceso a pantalla",
+			ReadyChipTurnOn:    "Activar",
+			ReadyChipVoiceOff:  "Voz: Activar",
+			ReadyChipAIOff:     "IA: Activar",
+			ReadyChipScreenOff: "Pantalla: Activar",
+			ServerChipLabel:    "Servidor local",
+			ReadyOpenAtLogin:   "Abrir al iniciar sesión",
+			ReadyStartBtn:      "Empezar a usar Dive Makeup",
 
 			BrandBailian: "Bailian",
 			BrandDoubao:  "Doubao",
@@ -1546,13 +1586,17 @@ func openskyCopyLatin(t openskyPlatformTerms, code string) openskySetupCopy {
 			PracticeTryBtn:    "Essayer",
 			PracticeShotLabel: "Capture",
 
-			ReadyTitle:       "Dive Makeup est prêt",
-			ReadySubFmt:      fmt.Sprintf("Appuyez sur %%s dès que vous en avez besoin. Il est aussi dans %s.", trayDock),
-			ReadyChipVoice:   fmt.Sprintf("Voix sur %s", comp),
-			ReadyChipScreen:  "Accès à l’écran",
-			ReadyChipTurnOn:  "Activer",
-			ReadyOpenAtLogin: "Ouvrir à la connexion",
-			ReadyStartBtn:    "Commencer avec Dive Makeup",
+			ReadyTitle:         "Dive Makeup est prêt",
+			ReadySubFmt:        fmt.Sprintf("Appuyez sur %%s dès que vous en avez besoin. Il est aussi dans %s.", trayDock),
+			ReadyChipVoice:     fmt.Sprintf("Voix sur %s", comp),
+			ReadyChipScreen:    "Accès à l’écran",
+			ReadyChipTurnOn:    "Activer",
+			ReadyChipVoiceOff:  "Voix : Activer",
+			ReadyChipAIOff:     "IA : Activer",
+			ReadyChipScreenOff: "Écran : Activer",
+			ServerChipLabel:    "Serveur local",
+			ReadyOpenAtLogin:   "Ouvrir à la connexion",
+			ReadyStartBtn:      "Commencer avec Dive Makeup",
 
 			BrandBailian: "Bailian",
 			BrandDoubao:  "Doubao",
@@ -1560,4 +1604,196 @@ func openskyCopyLatin(t openskyPlatformTerms, code string) openskySetupCopy {
 		}
 	}
 	return en
+}
+
+// formatOSVoiceLocalSummary formats the Voice summary row with clean ASCII/CJK spacing (e.g. "在这台 Mac 上本地转写").
+func formatOSVoiceLocalSummary(_ Language, oc osBarCopy, compTerm string) string {
+	if strings.HasSuffix(compTerm, "Mac") &&
+		(strings.Contains(oc.VoiceLocalFmt, "上本地") || strings.Contains(oc.VoiceLocalFmt, "上本機")) {
+		compTerm += " "
+	}
+	return fmt.Sprintf(oc.VoiceLocalFmt, compTerm)
+}
+
+// localizedProviderDisplayName returns a friendly localized display name instead of raw config enum IDs.
+func localizedProviderDisplayName(lang Language, cfg config.Config) string {
+	if cfg.Planner.CLIBridge == config.CLIBridgeCodex {
+		return "ChatGPT"
+	}
+	if cfg.Planner.CLIBridge.IsEnabled() {
+		return string(cfg.Planner.CLIBridge)
+	}
+	oc := openskyCopyFor(lang, "")
+	switch cfg.Provider.Active {
+	case config.ProviderOpenAI:
+		return "OpenAI"
+	case config.ProviderGemini:
+		return "Google Gemini"
+	case config.ProviderQwen:
+		return oc.BrandBailian
+	case config.ProviderDoubao:
+		return oc.BrandDoubao
+	case config.ProviderCustom:
+		low := strings.ToLower(cfg.Provider.CustomBaseURL)
+		switch {
+		case strings.Contains(low, "openrouter.ai"):
+			return "OpenRouter"
+		case strings.Contains(low, "deepseek.com"):
+			return "DeepSeek"
+		case strings.Contains(low, "ai-gateway.vercel.sh"):
+			return "Vercel AI Gateway"
+		default:
+			return oc.ServerChipLabel
+		}
+	case config.ProviderMock:
+		return osCopyFor(lang).AINotConnected
+	default:
+		if cfg.Provider.Active != "" {
+			return keyProviderLabel(config.PlatformID(cfg.Provider.Active), lang)
+		}
+		return osCopyFor(lang).AINotConnected
+	}
+}
+
+// localizedProviderPrivacyNotice returns a localized data-flow privacy notice for API key providers
+// across all 8 supported concrete languages (zero hardcoded English leakage in non-EN UI).
+func localizedProviderPrivacyNotice(lang Language, provider config.PlatformID, ambiguous bool) string {
+	if ambiguous {
+		switch lang {
+		case LangZH:
+			return "有几家服务商的密钥都以 sk- 开头，请选择签发该密钥的服务商。"
+		case LangZHTW:
+			return "有幾家服務商的金鑰皆以 sk- 開頭，請選擇核發該金鑰的服務商。"
+		case LangJA:
+			return "いくつかのサービスが sk- で始まるキーを使用しています。発行元を選択してください。"
+		case LangKO:
+			return "여러 서비스가 sk-로 시작하는 키를 사용합니다. 발급한 서비스를 선택하세요."
+		case LangDE:
+			return "Mehrere Dienste verwenden Schlüssel mit sk-. Bitte wähle den Anbieter aus."
+		case LangES:
+			return "Varios servicios usan claves que empiezan por sk-. Elige qué servicio la emitió."
+		case LangFR:
+			return "Plusieurs services utilisent des clés commençant par sk-. Choisissez le fournisseur."
+		default:
+			return "Several services use keys starting with sk-. Choose which service issued this key."
+		}
+	}
+	switch provider {
+	case config.PlatformGemini:
+		switch lang {
+		case LangZH:
+			return "提问时，你的语音和屏幕画面会发送给 Google。"
+		case LangZHTW:
+			return "提問時，你的語音與螢幕畫面會傳送給 Google。"
+		case LangJA:
+			return "質問すると、音声と画面が Google に送信されます。"
+		case LangKO:
+			return "질문할 때 음성과 화면이 Google로 전송됩니다."
+		case LangDE:
+			return "Bei Fragen werden Sprache und Bildschirm an Google gesendet."
+		case LangES:
+			return "Tu voz y pantalla se envían a Google cuando preguntas."
+		case LangFR:
+			return "Votre voix et votre écran sont envoyés à Google lors d’une question."
+		default:
+			return "Your voice and screen go to Google when you ask a question."
+		}
+	case config.PlatformOpenRouter:
+		switch lang {
+		case LangZH:
+			return "请求会经由 OpenRouter 转发给所选模型服务商。"
+		case LangZHTW:
+			return "請求會經由 OpenRouter 轉發給所選模型服務商。"
+		case LangJA:
+			return "リクエストは OpenRouter 経由で選択したモデル提供元に送信されます。"
+		case LangKO:
+			return "요청은 OpenRouter를 거쳐 선택한 모델 제공업체로 전달됩니다."
+		case LangDE:
+			return "Anfragen laufen über OpenRouter an den gewählten Modellanbieter."
+		case LangES:
+			return "Las solicitudes pasan por OpenRouter hacia el proveedor del modelo elegido."
+		case LangFR:
+			return "Les requêtes transitent par OpenRouter vers le fournisseur du modèle choisi."
+		default:
+			return "Requests go through OpenRouter to the selected model provider."
+		}
+	case config.PlatformVercel:
+		switch lang {
+		case LangZH:
+			return "请求会经由 Vercel AI Gateway 转发给所选模型服务商。"
+		case LangZHTW:
+			return "請求會經由 Vercel AI Gateway 轉發給所選模型服務商。"
+		case LangJA:
+			return "リクエストは Vercel AI Gateway 経由で選択したモデル提供元に送信されます。"
+		case LangKO:
+			return "요청은 Vercel AI Gateway를 거쳐 선택한 모델 제공업체로 전달됩니다."
+		case LangDE:
+			return "Anfragen laufen über Vercel AI Gateway an den gewählten Modellanbieter."
+		case LangES:
+			return "Las solicitudes pasan por Vercel AI Gateway hacia el proveedor elegido."
+		case LangFR:
+			return "Les requêtes transitent par Vercel AI Gateway vers le fournisseur choisi."
+		default:
+			return "Requests go through Vercel AI Gateway to the selected model provider."
+		}
+	case config.PlatformOpenAI:
+		switch lang {
+		case LangZH:
+			return "请求会发送给 OpenAI。除非开启实时对话，否则语音留在本机。"
+		case LangZHTW:
+			return "請求會傳送給 OpenAI。除非開啟即時對話，否則語音留在本機。"
+		case LangJA:
+			return "リクエストは OpenAI に送信されます。ライブ会話がオフの間、音声はこの端末に残ります。"
+		case LangKO:
+			return "요청은 OpenAI로 전송됩니다. 실시간 대화가 꺼져 있으면 음성은 이 기기에 남습니다."
+		case LangDE:
+			return "Anfragen gehen an OpenAI. Sprache bleibt lokal, sofern Live-Gespräch aus ist."
+		case LangES:
+			return "Las solicitudes van a OpenAI. La voz permanece en este equipo salvo en conversación en vivo."
+		case LangFR:
+			return "Les requêtes vont à OpenAI. La voix reste locale sauf si la conversation en direct est active."
+		default:
+			return "Requests go to OpenAI. Speech stays on this computer unless live conversation is on."
+		}
+	case config.PlatformDoubao:
+		switch lang {
+		case LangZH:
+			return "请求会发送给火山引擎。"
+		case LangZHTW:
+			return "請求會傳送給火山引擎。"
+		case LangJA:
+			return "リクエストは Volcengine に送信されます。"
+		case LangKO:
+			return "요청은 Volcengine으로 전송됩니다."
+		case LangDE:
+			return "Anfragen werden an Volcengine gesendet."
+		case LangES:
+			return "Las solicitudes se envían a Volcengine."
+		case LangFR:
+			return "Les requêtes sont envoyées à Volcengine."
+		default:
+			return "Requests go to Volcengine."
+		}
+	case config.PlatformBailian:
+		switch lang {
+		case LangZH:
+			return "检测到 Coding Plan 密钥（sk-sp-）。Realtime 实时语音需使用标准百炼密钥。"
+		case LangZHTW:
+			return "偵測到 Coding Plan 金鑰（sk-sp-）。Realtime 即時語音需使用標準百煉金鑰。"
+		case LangJA:
+			return "Coding Plan キー（sk-sp-）を検出しました。Realtime には標準の Bailian キーが必要です。"
+		case LangKO:
+			return "Coding Plan 키(sk-sp-)가 감지되었습니다. Realtime에는 표준 Bailian 키가 필요합니다."
+		case LangDE:
+			return "Coding-Plan-Schlüssel (sk-sp-) erkannt. Für Realtime ist ein Standard-Bailian-Schlüssel nötig."
+		case LangES:
+			return "Se detectó una clave Coding Plan (sk-sp-). Realtime requiere una clave Bailian estándar."
+		case LangFR:
+			return "Clé Coding Plan (sk-sp-) détectée. Realtime nécessite une clé Bailian standard."
+		default:
+			return "Coding Plan key detected (sk-sp-). Standard Bailian keys are required for Realtime."
+		}
+	default:
+		return ""
+	}
 }

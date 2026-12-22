@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"math"
 	"runtime"
 	"slices"
@@ -432,7 +433,7 @@ func QuickInputWindowOptions(state *QuickInputState) mygo.WindowOptions {
 		UseContentSize: true,
 		Frameless:      true,
 		Transparent:    true,
-		DisableShadow:  true,
+		DisableShadow:  false,
 		AlwaysOnTop:    true,
 		Panel:          false,
 		SkipTaskbar:    true,
@@ -685,9 +686,6 @@ func RenderQuickInput(state *QuickInputState) {
 					if state.LastSubmittedText != nil {
 						state.LastSubmittedText.Set("")
 					}
-					if parsed.Op == "scroll" && (parsed.Arg == "up" || parsed.Arg == "down") {
-						state.ScrollMem = &control.ScrollMemory{Direction: parsed.Arg, At: now}
-					}
 					if strings.TrimSpace(feedback) != "" && state.StatusHint != nil {
 						state.StatusHint.Set(feedback)
 					}
@@ -795,7 +793,7 @@ func RenderQuickInput(state *QuickInputState) {
 			}
 			// Arm Esc controller so a 2nd Esc within 1s hides the Bar.
 			if state.EscCtrl != nil {
-				_ = state.EscCtrl.HandleEsc(false, true)
+				state.EscCtrl.Arm()
 			}
 			return
 		}
@@ -1061,7 +1059,27 @@ func RenderQuickInput(state *QuickInputState) {
 						)
 					})
 					ui.Show(func() bool {
-						return !isRecFn() && !isPausedFn() && isListeningFn() && !isVoiceConnectingFn() && !hasDraftFn()
+						return !isRecFn() && !isPausedFn() && isWaitingFn()
+					}, func() {
+						ui.Text(func() string { return osCopyFor(state.Lang.Get()).WaitingForYou }).Style(
+							s.FontSize(osFontLabel), s.FontWeight(s.Medium), s.TextColor(osText), s.NoWrap(true),
+						)
+					})
+					ui.Show(func() bool {
+						return !isRecFn() && !isPausedFn() && !isWaitingFn() && isLearningFn()
+					}, func() {
+						ui.Text(func() string {
+							n := 0
+							if state.LearningSteps != nil {
+								n = state.LearningSteps.Get()
+							}
+							return fmt.Sprintf(osCopyFor(state.Lang.Get()).LearningFmt, n)
+						}).Style(
+							s.FontSize(osFontLabel), s.FontWeight(s.Medium), s.TextColor(osText), s.NoWrap(true),
+						)
+					})
+					ui.Show(func() bool {
+						return !isRecFn() && !isPausedFn() && !isWaitingFn() && !isLearningFn() && isListeningFn() && !isVoiceConnectingFn() && !hasDraftFn()
 					}, func() {
 						RenderMountainWave(
 							osWaveListenW,
@@ -1077,7 +1095,7 @@ func RenderQuickInput(state *QuickInputState) {
 						)
 					})
 					ui.Show(func() bool {
-						return !isRecFn() && !isPausedFn() && !isListeningFn() && isBusyFn()
+						return !isRecFn() && !isPausedFn() && !isWaitingFn() && !isLearningFn() && !isListeningFn() && isBusyFn()
 					}, func() {
 						// BAR-2: sanitized stage text ONLY (never echoing user's typed text/secrets).
 						stageFn := func() string {
